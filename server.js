@@ -49,14 +49,15 @@ const num = v => (v === '' || v === null || v === undefined) ? null : (parseFloa
 
 // GET - Chargement groupé utilisé par le front (entrées + référentiels)
 app.get('/api/entries', route('Erreur de lecture', async (req, res) => {
-    const [entries, clients, affaires, postes, users, achats, fournisseurs, achatsReels] = await Promise.all([
+    const [entries, clients, affaires, postes, users, achats, fournisseurs, achatsReels, reglages] = await Promise.all([
         repo.listEntries(), repo.listClients(), repo.listAffaires(), repo.listPostes(),
         repo.listUsers(), repo.listBiblio('achats_biblio'), repo.listBiblio('fournisseurs'),
         // total des achats réels par affaire (pour les cartes de la liste)
         db.query(`SELECT affaire_id AS "affaireId", SUM(quantite * prix_unit) AS total
-                  FROM affaire_achats GROUP BY affaire_id`).then(r => r.rows)
+                  FROM affaire_achats GROUP BY affaire_id`).then(r => r.rows),
+        repo.getReglages()
     ]);
-    res.json({ entries, clients, affaires, postes, users, achats, fournisseurs, achatsReels });
+    res.json({ entries, clients, affaires, postes, users, achats, fournisseurs, achatsReels, reglages });
 }));
 
 // POST - Créer une nouvelle entrée
@@ -178,6 +179,10 @@ app.put('/api/affaires/:id', route('Erreur de mise à jour', async (req, res) =>
     // affaire sans devis : le coefficient de marge des heures est retenu
     // sur l'affaire
     if (b.coeffRegie !== undefined) set('coeff_regie', parseFloat(b.coeffRegie) || 1.2);
+    // échéancier : dates au format AAAA-MM-JJ (vide = aucune)
+    if (b.dateDebut !== undefined) set('date_debut', b.dateDebut || null);
+    if (b.dateLivraison !== undefined) set('date_livraison', b.dateLivraison || null);
+    if (b.suiviEcheance !== undefined) set('suivi_echeance', !!b.suiviEcheance);
 
     if (sets.length) {
         vals.push(req.params.id);
@@ -219,6 +224,7 @@ app.put('/api/affaires/:id/statut', route('Erreur de mise à jour', async (req, 
                  WHERE affaire_id = $1`, [req.params.id]);
         }
         await c.query('UPDATE affaires SET statut = $2 WHERE id = $1', [req.params.id, statut]);
+        if (statut === 'en_cours') await demarrerAffaire(c, req.params.id);
         return null;
     });
     if (resultat) return res.status(resultat.code).json({ error: resultat.error });
@@ -245,6 +251,31 @@ app.put('/api/affaires/:id/achats', route('Erreur de sauvegarde', async (req, re
     if (!trouve) return res.status(404).json({ error: 'Affaire non trouvée' });
     res.json({ achats: await repo.listAchatsAffaire(req.params.id) });
 }));
+
+// « 6 semaines », « 10 jours », « 2 mois », « 3 sem. » -> nombre de jours (null si illisible)
+function delaiEnJours(texte) {
+    const m = String(texte || '').toLowerCase().replace(',', '.')
+        .match(/(\d+(?:\.\d+)?)\s*(j|jours?|s|sem\.?|semaines?|mois)\b/);
+    if (!m) return null;
+    const n = parseFloat(m[1]);
+    const unite = m[2][0] === 'j' ? 1 : (m[2] === 'mois' ? 30 : 7);
+    return Math.round(n * unite);
+}
+
+// Passage en cours : on note le démarrage, et si le devis donne un délai
+// lisible, la date de livraison promise est posée et son suivi activé.
+async function demarrerAffaire(c, affaireId) {
+    const { rows } = await c.query(
+        `UPDATE affaires SET date_debut = COALESCE(date_debut, CURRENT_DATE) WHERE id = $1
+         RETURNING date_debut, date_livraison`, [affaireId]);
+    if (!rows[0] || rows[0].date_livraison) return;
+    const { rows: d } = await c.query('SELECT delai FROM devis WHERE affaire_id = $1', [affaireId]);
+    const jours = d[0] ? delaiEnJours(d[0].delai) : null;
+    if (!jours) return;
+    await c.query(
+        `UPDATE affaires SET date_livraison = date_debut + $2::int, suivi_echeance = TRUE WHERE id = $1`,
+        [affaireId, jours]);
+}
 
 // DELETE - Supprimer une affaire (ses entrées, son devis et ses achats suivent en cascade)
 app.delete('/api/affaires/:id', route('Erreur de suppression', async (req, res) => {
@@ -541,6 +572,26 @@ app.post('/api/entreprise', route('Erreur de sauvegarde', async (req, res) => {
     res.json({ success: true, entreprise: await repo.getEntreprise() });
 }));
 
+// ===== Réglages des alertes d'échéance =====
+
+app.get('/api/reglages', route('Erreur de lecture', async (req, res) => {
+    res.json({ reglages: await repo.getReglages() });
+}));
+
+app.post('/api/reglages', route('Erreur de sauvegarde', async (req, res) => {
+    const borne = (v, min, max, def) => {
+        const n = parseInt(v, 10);
+        return isNaN(n) ? def : Math.min(max, Math.max(min, n));
+    };
+    const actuels = await repo.getReglages();
+    await db.query(
+        `UPDATE reglages SET alerte_jours = $1, alerte_temps = $2, alerte_heures = $3 WHERE id = 1`,
+        [borne(req.body.alerteJours, 0, 90, actuels.alerteJours),
+         borne(req.body.alerteTemps, 1, 100, actuels.alerteTemps),
+         borne(req.body.alerteHeures, 1, 100, actuels.alerteHeures)]);
+    res.json({ success: true, reglages: await repo.getReglages() });
+}));
+
 // ===== Page client publique (lien par token, sans compte) =====
 
 // Montants tels que le client les voit : heures x coefficient de marge,
@@ -582,6 +633,7 @@ app.get('/api/public/devis/:token', route('Erreur de lecture', async (req, res) 
             date: devis.date || '',
             noteClient: devis.noteClient || '',
             delai: devis.delai || '',
+            livraison: affaire.dateLivraison || null,
             reglement: devis.reglement || '',
             echeances: devis.echeances || [],
             // pas de detail : le client ne voit que le total
@@ -623,6 +675,7 @@ app.post('/api/public/devis/:token/repondre', route('Erreur d\'enregistrement', 
             [d.affaire_id, reponse.action, reponse.date, reponse.motif]);
         if (action === 'accepter') {
             await c.query(`UPDATE affaires SET statut = 'en_cours' WHERE id = $1`, [d.affaire_id]);
+            await demarrerAffaire(c, d.affaire_id);
             console.log('✅ Devis accepté par le client - affaire ' + d.name + ' en cours');
         } else {
             console.log('❌ Devis refusé par le client - affaire ' + d.name);

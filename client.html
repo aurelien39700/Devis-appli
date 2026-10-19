@@ -252,7 +252,9 @@ tr.stotal td.mnt{font-size:14px;letter-spacing:0;color:var(--ink);}
 
             + '<div class="conds">'
             + '<div><b>Validité</b>30 jours</div>'
-            + '<div><b>Délai de réalisation</b>' + esc(d.delai || 'À convenir') + '</div>'
+            + (d.livraison
+                ? '<div><b>Livraison prévue</b>le ' + new Date(d.livraison + 'T12:00:00').toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' }) + '</div>'
+                : '<div><b>Délai de réalisation</b>' + esc(d.delai || 'À convenir') + '</div>')
             + '<div><b>Règlement</b>' + esc(REGLEMENTS[d.reglement] || d.reglement || 'À convenir') + '</div>'
             + '</div>'
             + echeancier

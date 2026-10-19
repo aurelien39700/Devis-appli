@@ -26,7 +26,10 @@ const affaireApi = r => sansNull({
     clientId: r.client_id || '',
     description: r.description,
     statut: r.statut,
-    coeffRegie: r.coeff_regie
+    coeffRegie: r.coeff_regie,
+    dateDebut: r.date_debut,
+    dateLivraison: r.date_livraison,
+    suiviEcheance: !!r.suivi_echeance
 });
 
 const entryApi = r => ({
@@ -168,6 +171,12 @@ async function listBiblio(table) {
     return rows.map(r => r.nom);
 }
 
+const reglagesApi = r => ({ alerteJours: r.alerte_jours, alerteTemps: r.alerte_temps, alerteHeures: r.alerte_heures });
+async function getReglages() {
+    const { rows } = await query('SELECT * FROM reglages WHERE id = 1');
+    return reglagesApi(rows[0] || { alerte_jours: 7, alerte_temps: 70, alerte_heures: 50 });
+}
+
 async function getEntreprise() {
     const { rows } = await query('SELECT * FROM entreprise WHERE id = 1');
     if (!rows[0]) return {};
@@ -240,7 +249,7 @@ async function userIdParNom(client, nom) {
 module.exports = {
     listUsers, listPostes, listAffaires, getAffaire, listEntries, getEntry,
     listClients, getClient, listDevis, getDevis, getDevisParToken,
-    listBiblio, getEntreprise, listAchatsAffaire, ecrireAchatsAffaire,
+    listBiblio, getEntreprise, listAchatsAffaire, ecrireAchatsAffaire, getReglages,
     ecrireLignesDevis, ecrireContacts, ecrireBiblio, userIdParNom,
     userApi, posteApi, affaireApi
 };

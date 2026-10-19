@@ -44,6 +44,8 @@
         histTout: {},         // historique : affaires montrant toutes leurs saisies
         histPeriode: '7',     // historique : '7', '30' (jours) ou 'tout'
         histRecherche: '',    // historique : filtre affaire / client
+        reglages: { alerteJours: 7, alerteTemps: 70, alerteHeures: 50 },
+        vueAffaires: 'liste', // 'liste' ou 'planning'
         recherche: '',
         ongletGestion: 'postes',
         gestionDetail: false,     // au téléphone : une section de Gestion est ouverte
@@ -133,6 +135,7 @@
         etat.postes = (tout.postes || []).slice()
             .sort((a, b) => (a.order !== undefined ? a.order : 999) - (b.order !== undefined ? b.order : 999));
         etat.users = tout.users || [];
+        etat.reglages = tout.reglages || etat.reglages;
         etat.achatsReels = {};
         (tout.achatsReels || []).forEach(x => { etat.achatsReels[x.affaireId] = parseFloat(x.total) || 0; });
         etat.devis = {};
@@ -153,6 +156,63 @@
         const n = etat.affaires.filter(a => stadeDe(a) === 'en_cours').length;
         b.textContent = n;
         b.title = n + (n > 1 ? ' affaires en cours' : ' affaire en cours');
+        const al = $('#badgeAlertes');
+        if (al) {
+            const na = affairesEnAlerte().length;
+            al.hidden = !na;
+            al.textContent = na;
+            al.title = na + (na > 1 ? ' affaires à surveiller' : ' affaire à surveiller');
+        }
+    }
+
+    /* ═══════════════ échéancier : livraison promise et alertes ═══════════════ */
+    const SVG_CAL = '<svg class="ico-cal" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>';
+    // 'AAAA-MM-JJ' -> Date locale à midi (évite les décalages de fuseau)
+    const versDate = iso => { const p = String(iso).slice(0, 10).split('-'); return new Date(+p[0], p[1] - 1, +p[2], 12); };
+    const versIso = dt => dt.getFullYear() + '-' + String(dt.getMonth() + 1).padStart(2, '0') + '-' + String(dt.getDate()).padStart(2, '0');
+    const aujourdhui = () => { const t = new Date(); return new Date(t.getFullYear(), t.getMonth(), t.getDate(), 12); };
+    const joursEntre = (a, b) => Math.round((b - a) / 864e5);
+    const dateCourte = iso => versDate(iso).toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit' });
+    const dateLongue = iso => versDate(iso).toLocaleDateString('fr-FR', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
+    // État de l'échéance d'une affaire :
+    //   null       pas de date de livraison
+    //   'ok'       dans les temps (ou suivi désactivé / affaire hors production)
+    //   'alerte'   à surveiller : livraison proche, ou délai consommé sans les heures
+    //   'retard'   date dépassée et affaire pas terminée
+    function echeanceAffaire(a) {
+        if (!a || !a.dateLivraison) return null;
+        const r = etat.reglages;
+        const auj = aujourdhui(), liv = versDate(a.dateLivraison);
+        const jours = joursEntre(auj, liv);
+        const debut = a.dateDebut ? versDate(a.dateDebut) : null;
+        const duree = debut ? joursEntre(debut, liv) : 0;
+        const pctTemps = debut && duree > 0 ? Math.max(0, joursEntre(debut, auj)) / duree : null;
+        const budget = budgetDevis(etat.devis[a.id]);
+        const pctHeures = budget > 0 ? heuresAffaire(a.id) / budget : null;
+        const suivi = !!a.suiviEcheance && stadeDe(a) === 'en_cours';
+        let niveau = 'ok', raison = '';
+        if (suivi) {
+            if (jours < 0) { niveau = 'retard'; raison = 'Livraison dépassée de ' + (-jours) + ' j'; }
+            else if (jours <= r.alerteJours) { niveau = 'alerte'; raison = jours === 0 ? 'Livraison aujourd\'hui' : 'Livraison dans ' + jours + ' j'; }
+            else if (pctTemps !== null && pctHeures !== null
+                     && pctTemps * 100 >= r.alerteTemps && pctHeures * 100 < r.alerteHeures) {
+                niveau = 'alerte';
+                raison = Math.round(pctTemps * 100) + ' % du délai écoulé, ' + Math.round(pctHeures * 100) + ' % des heures pointées';
+            }
+        }
+        const court = jours < 0 ? 'En retard de ' + (-jours) + ' j' : (jours === 0 ? 'Aujourd\'hui' : 'J-' + jours);
+        return { niveau: niveau, suivi: suivi, jours: jours, court: court, raison: raison,
+                 pctTemps: pctTemps, pctHeures: pctHeures, debut: debut, liv: liv };
+    }
+    const affairesEnAlerte = () => etat.affaires.filter(a => {
+        const e = echeanceAffaire(a); return e && e.niveau !== 'ok';
+    }).sort((x, y) => echeanceAffaire(x).jours - echeanceAffaire(y).jours);
+    function pastilleEcheance(a, avecDate) {
+        const e = echeanceAffaire(a);
+        if (!e) return '';
+        const cls = e.niveau === 'retard' ? 'retard' : (e.niveau === 'alerte' ? 'alerte' : (e.suivi ? 'ok' : 'neutre'));
+        return '<span class="ech-pastille ' + cls + '" title="' + attr(e.raison || ('Livraison le ' + dateLongue(a.dateLivraison))) + '">'
+            + SVG_CAL + (avecDate ? dateCourte(a.dateLivraison) + ' · ' : '') + e.court + '</span>';
     }
 
     function heuresAffaire(id) {
@@ -328,7 +388,8 @@
                         + '<span class="qa-nom">' + esc(a.name) + '</span>'
                         + (a.description
                             ? '<span class="qa-desc">' + esc(a.description) + '</span>' : '')
-                        + '<span class="qa-h">' + h1(heuresAffaire(a.id)) + ' h pointées</span>'
+                        + '<span class="qa-h">' + h1(heuresAffaire(a.id)) + ' h pointées'
+                        + (a.dateLivraison ? ' ' + pastilleEcheance(a, true) : '') + '</span>'
                         + '</button>').join('') + '</div>';
             }).join('')
             : '<p style="color:var(--ink-dim);">Aucune affaire en cours.</p>';
@@ -734,10 +795,16 @@
             + '<div class="carte-nom">' + esc(a.name) + '</div>'
             + (a.description ? '<div class="carte-desc">' + esc(a.description) + '</div>' : '')
             + '</div><span class="stade ' + stade + '">' + NOMS_STADE[stade] + '</span></div>'
-            + '<div class="carte-bas">' + bas + '</div></button>';
+            + '<div class="carte-bas">' + bas
+            + (a.dateLivraison && stadeDe(a) !== 'archivee' && stadeDe(a) !== 'terminee'
+                ? '<div class="carte-ech">' + pastilleEcheance(a, true) + '</div>' : '')
+            + '</div></button>';
     }
 
     function rendreListeAffaires() {
+        $$('[data-vue-aff]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.vueAff === etat.vueAffaires)));
+        $('#couloir').classList.toggle('hidden', etat.vueAffaires === 'planning');
+        if (etat.vueAffaires === 'planning') { majBadgeAffaires(); rendrePlanning(); return; }
         rendreCouloir();
         // cascade uniquement a l arrivee sur la vue, jamais sur les
         // rafraichissements de la synchronisation periodique
@@ -777,6 +844,20 @@
                 }).join('')
                 + '</div>';
         }).join('');
+
+        // les affaires à surveiller passent devant tout le reste
+        const alertes = (!etat.filtre || etat.filtre === 'en_cours') ? affairesEnAlerte().filter(correspondRecherche) : [];
+        if (alertes.length) {
+            html = '<div class="surveiller"><div class="section-lab-ligne"><span class="eyebrow section-lab surveiller-lab">À surveiller · '
+                + alertes.length + '</span></div><div class="surveiller-liste">' + alertes.map(a => {
+                    const e = echeanceAffaire(a);
+                    const c = etat.clients.find(x => x.id === a.clientId);
+                    return '<button class="surveiller-ligne ' + e.niveau + '" data-fiche="' + attr(a.id) + '">'
+                        + '<span class="surveiller-id"><b>' + esc(a.name) + '</b><span>' + esc(c ? c.name : '') + '</span></span>'
+                        + '<span class="surveiller-raison">' + esc(e.raison) + '</span>'
+                        + pastilleEcheance(a, true) + '</button>';
+                }).join('') + '</div></div>' + html;
+        }
 
         const archivees = etat.affaires.filter(a => stadeDe(a) === 'archivee' && correspondRecherche(a));
         if (!etat.filtre && archivees.length) {
@@ -824,6 +905,91 @@
             ouvrirFiche();
         }));
     }
+
+    /* ═══════════════ PLANNING : les affaires sur l'axe des semaines ═══════════════ */
+    const lundi = dt => { const d2 = new Date(dt); d2.setDate(d2.getDate() - ((d2.getDay() + 6) % 7)); return d2; };
+    const numSemaine = dt => {
+        const d2 = new Date(Date.UTC(dt.getFullYear(), dt.getMonth(), dt.getDate()));
+        d2.setUTCDate(d2.getUTCDate() + 4 - (d2.getUTCDay() || 7));
+        return Math.ceil(((d2 - Date.UTC(d2.getUTCFullYear(), 0, 1)) / 864e5 + 1) / 7);
+    };
+    function rendrePlanning() {
+        const auj = aujourdhui();
+        const visibles = etat.affaires.filter(a => correspondRecherche(a)
+            && (stadeDe(a) === 'en_cours' || (a.dateLivraison && (stadeDe(a) === 'brouillon' || stadeDe(a) === 'envoye'))));
+        const datees = visibles.filter(a => a.dateLivraison)
+            .sort((x, y) => String(x.dateLivraison).localeCompare(String(y.dateLivraison)));
+        const sansDate = visibles.filter(a => !a.dateLivraison && stadeDe(a) === 'en_cours');
+
+        // axe : de 2 semaines avant aujourd'hui (ou du plus ancien démarrage) à la dernière livraison
+        let debutAxe = new Date(auj); debutAxe.setDate(debutAxe.getDate() - 14);
+        datees.forEach(a => { if (a.dateDebut && versDate(a.dateDebut) < debutAxe) debutAxe = versDate(a.dateDebut); });
+        const plusTot = new Date(auj); plusTot.setDate(plusTot.getDate() - 56);
+        if (debutAxe < plusTot) debutAxe = plusTot;
+        debutAxe = lundi(debutAxe);
+        let finAxe = new Date(auj); finAxe.setDate(finAxe.getDate() + 42);
+        datees.forEach(a => { const l = versDate(a.dateLivraison); if (l > finAxe) finAxe = l; });
+        const nbSem = Math.min(40, Math.max(8, Math.ceil(joursEntre(debutAxe, finAxe) / 7) + 1));
+        const totalJ = nbSem * 7;
+        const pos = dt => Math.max(0, Math.min(100, joursEntre(debutAxe, dt) / totalJ * 100));
+
+        const entete = Array.from({ length: nbSem }, (_, i) => {
+            const d2 = new Date(debutAxe); d2.setDate(d2.getDate() + i * 7);
+            const courante = auj >= d2 && joursEntre(d2, auj) < 7;
+            return '<div class="pl-sem' + (courante ? ' courante' : '') + '"><b>S' + numSemaine(d2) + '</b><span>'
+                + d2.toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit' }) + '</span></div>';
+        }).join('');
+        const ligneAuj = '<div class="pl-auj" style="left:' + pos(auj) + '%"></div>';
+
+        const lignes = datees.map(a => {
+            const e = echeanceAffaire(a);
+            const c = etat.clients.find(x => x.id === a.clientId);
+            const deb = a.dateDebut ? versDate(a.dateDebut) : (versDate(a.dateLivraison) < auj ? versDate(a.dateLivraison) : auj);
+            const g = pos(deb), dte = pos(versDate(a.dateLivraison));
+            const cls = stadeDe(a) !== 'en_cours' ? 'prevue' : (e.suivi ? e.niveau : 'neutre');
+            const avance = e.pctHeures === null ? null : Math.min(100, Math.round(e.pctHeures * 100));
+            return '<button type="button" class="pl-ligne" data-fiche="' + attr(a.id) + '">'
+                + '<span class="pl-nom"><b>' + esc(a.name) + '</b><span>' + esc(c ? c.name : '')
+                + (stadeDe(a) !== 'en_cours' ? ' · ' + NOMS_STADE[stadeDe(a)] : '') + '</span></span>'
+                + '<span class="pl-piste">' + ligneAuj
+                + '<span class="pl-barre ' + cls + '" style="left:' + g + '%;width:' + Math.max(1.2, dte - g) + '%" title="'
+                + attr((a.dateDebut ? 'Du ' + dateLongue(a.dateDebut) + ' ' : '') + 'au ' + dateLongue(a.dateLivraison)
+                    + (avance !== null ? ' · ' + avance + ' % des heures pointées' : '') + (e.raison ? ' · ' + e.raison : '')) + '">'
+                + (avance !== null ? '<i style="width:' + avance + '%"></i>' : '') + '</span>'
+                + '<span class="pl-repere ' + cls + '" style="left:' + dte + '%"></span>'
+                + '<span class="pl-court ' + cls + '" style="left:' + dte + '%">' + e.court + '</span>'
+                + '</span></button>';
+        }).join('');
+
+        $('#listeAffaires').innerHTML = '<div class="planning">'
+            + '<div class="pl-legende"><span><i class="ok"></i>Dans les temps</span><span><i class="alerte"></i>À surveiller</span>'
+            + '<span><i class="retard"></i>En retard</span><span><i class="prevue"></i>Pas encore démarrée</span>'
+            + '<span><i class="avance"></i>Heures pointées</span></div>'
+            + (datees.length
+                ? '<div class="pl-cadre"><div class="pl-grille" style="--nbsem:' + nbSem + '">'
+                  + '<div class="pl-tete"><span class="pl-nom-tete">Affaire</span><span class="pl-sems">' + entete + '</span></div>'
+                  + lignes + '</div></div>'
+                : '<p class="pl-vide">Aucune affaire n\'a encore de date de livraison.</p>')
+            + (sansDate.length
+                ? '<div class="pl-sans"><div class="eyebrow">En cours sans date de livraison · ' + sansDate.length + '</div><div class="pl-sans-liste">'
+                  + sansDate.map(a => '<button type="button" class="pl-sans-btn" data-fiche="' + attr(a.id) + '">' + esc(a.name)
+                    + '<span>Planifier ›</span></button>').join('') + '</div></div>'
+                : '')
+            + '</div>';
+        $$('#listeAffaires [data-fiche]').forEach(b => b.addEventListener('click', () => {
+            etat.ficheId = b.dataset.fiche;
+            ouvrirFiche();
+        }));
+        // la semaine en cours visible dès l'ouverture
+        const cadre = document.querySelector('.pl-cadre');
+        if (cadre) cadre.scrollLeft = Math.max(0, cadre.scrollWidth * pos(auj) / 100 - cadre.clientWidth * 0.35);
+    }
+    $$('[data-vue-aff]').forEach(b => b.addEventListener('click', () => {
+        etat.vueAffaires = b.dataset.vueAff;
+        try { localStorage.setItem('atelier_vue_affaires', etat.vueAffaires); } catch (e) { /* sans stockage */ }
+        rendreListeAffaires();
+    }));
+    try { etat.vueAffaires = localStorage.getItem('atelier_vue_affaires') === 'planning' ? 'planning' : 'liste'; } catch (e) { /* sans stockage */ }
 
     /* ── nouvelle affaire (démarre en brouillon de devis) ── */
     function ouvrirModalAffaire(affaire) {
@@ -1304,6 +1470,7 @@
                   + '<div class="cycle-act">' + actionsCycle(a, d) + '</div></div>')
 
             + reponseHtml
+            + blocLivraison(a)
 
             + ((enChiffrage || enRegie) ? '' :
               '<div class="bilan">'
@@ -1373,6 +1540,46 @@
             + syntheseHtml(a, d, enChiffrage, enRegie, modifiable);
 
         brancherFiche(a, d, modifiable);
+    }
+
+    /* ── bloc Livraison de la fiche : calendrier, raccourcis, suivi, avancement ── */
+    function blocLivraison(a) {
+        const stade = stadeDe(a);
+        if (stade === 'archivee') return '';
+        const e = echeanceAffaire(a);
+        const d = etat.devis[a.id];
+        const fini = stade === 'terminee';
+        const jauge = (lab, pct, cls, detail) => '<div class="liv-jauge"><div class="liv-jauge-lab"><span>' + lab + '</span><b>'
+            + (pct === null ? '—' : Math.round(pct * 100) + ' %') + '</b></div><div class="liv-barre"><i class="' + cls + '" style="width:'
+            + (pct === null ? 0 : Math.min(100, Math.round(pct * 100))) + '%"></i></div><div class="liv-jauge-det">' + detail + '</div></div>';
+        let etatHtml = '';
+        if (e && stade === 'en_cours') {
+            const lib = { ok: e.suivi ? 'Dans les temps' : 'Suivi désactivé', alerte: 'À surveiller', retard: 'En retard' }[e.niveau];
+            etatHtml = '<div class="liv-etat ' + (e.suivi ? e.niveau : 'neutre') + '"><b>' + lib + '</b>'
+                + '<span>' + esc(e.raison || (e.jours >= 0 ? 'Livraison dans ' + e.jours + ' j' : 'Livraison dépassée de ' + (-e.jours) + ' j')) + '</span></div>'
+                + '<div class="liv-jauges">'
+                + jauge('Délai écoulé', e.pctTemps, 'temps', e.debut ? 'du ' + dateCourte(a.dateDebut) + ' au ' + dateCourte(a.dateLivraison) : 'date de démarrage inconnue')
+                + jauge('Heures pointées', e.pctHeures, (e.pctTemps !== null && e.pctHeures !== null && e.pctHeures + 0.0001 < e.pctTemps) ? 'heures retard' : 'heures',
+                        e.pctHeures === null ? 'pas de budget d\'heures au devis' : h1(heuresAffaire(a.id)) + ' h sur ' + h1(budgetDevis(d)) + ' h budgétées')
+                + '</div>';
+        }
+        const depuisDebut = a.dateDebut ? versDate(a.dateDebut) : aujourdhui();
+        const raccourci = sem => { const dt = new Date(depuisDebut); dt.setDate(dt.getDate() + sem * 7); return versIso(dt); };
+        return '<div class="bloc livraison"><div class="titre"><h2>Livraison</h2>'
+            + (e && stade !== 'brouillon' && stade !== 'envoye' && !fini ? pastilleEcheance(a, false) : '') + '</div>'
+            + (d && d.delai && !a.dateLivraison ? '<p class="liv-aide">Délai annoncé au devis : <b>' + esc(d.delai) + '</b>. '
+                + (stade === 'en_cours' ? 'Choisissez la date promise au client.' : 'La date sera posée au démarrage de l\'affaire.') + '</p>' : '')
+            + '<div class="liv-champs">'
+            + '<div class="liv-champ"><label for="livDebut">Démarrage</label><input type="date" id="livDebut" data-ech="dateDebut" value="' + attr(a.dateDebut || '') + '"></div>'
+            + '<div class="liv-champ"><label for="livDate">Livraison promise</label><input type="date" id="livDate" data-ech="dateLivraison" value="' + attr(a.dateLivraison || '') + '"></div>'
+            + '<div class="liv-raccourcis"><span>Depuis le ' + (a.dateDebut ? 'démarrage' : 'jour') + ' :</span>'
+            + [2, 4, 6, 8].map(n => '<button type="button" class="btn btn-sm" data-ech-plus="' + raccourci(n) + '">+' + n + ' sem</button>').join('') + '</div>'
+            + '</div>'
+            + '<label class="liv-suivi"><input type="checkbox" data-ech="suiviEcheance"' + (a.suiviEcheance ? ' checked' : '')
+            + (a.dateLivraison ? '' : ' disabled') + '><span><b>Suivre cette échéance</b>'
+            + (a.dateLivraison ? 'Alertes dans l\'appli si la livraison approche ou si les heures prennent du retard.' : 'Choisissez d\'abord une date de livraison.')
+            + '</span></label>'
+            + etatHtml + '</div>';
     }
 
     function totalAchats(liste) {
@@ -1717,6 +1924,35 @@
             rendreFiche();
         });
 
+        // échéancier : chaque changement est enregistré sur l'affaire
+        const enregistrerEcheance = async corps => {
+            try {
+                const maj = await api('/affaires/' + a.id, 'PUT', corps);
+                Object.keys(a).forEach(k => { if (!(k in maj)) delete a[k]; });
+                Object.assign(a, maj);
+                rendreFiche();
+                majBadgeAffaires();
+                toast(corps.suiviEcheance === true ? 'Suivi de l\'échéance activé'
+                    : corps.suiviEcheance === false ? 'Suivi de l\'échéance désactivé'
+                    : corps.dateLivraison ? 'Livraison promise le ' + dateLongue(corps.dateLivraison)
+                    : 'Échéancier mis à jour');
+            } catch (err) { toast(err.message, true); }
+        };
+        $$('#ficheContenu [data-ech]').forEach(inp => inp.addEventListener('change', () => {
+            const k = inp.dataset.ech;
+            const corps = { [k]: inp.type === 'checkbox' ? inp.checked : (inp.value || '') };
+            // une première date de livraison active le suivi
+            if (k === 'dateLivraison' && inp.value && !a.dateLivraison) corps.suiviEcheance = true;
+            if (k === 'dateLivraison' && !inp.value) corps.suiviEcheance = false;
+            enregistrerEcheance(corps);
+        }));
+        $$('#ficheContenu [data-ech-plus]').forEach(b => b.addEventListener('click', () => {
+            const corps = { dateLivraison: b.dataset.echPlus };
+            if (!a.dateLivraison) corps.suiviEcheance = true;
+            if (!a.dateDebut && stadeDe(a) === 'en_cours') corps.dateDebut = versIso(aujourdhui());
+            enregistrerEcheance(corps);
+        }));
+
         // achats réels de l'affaire
         $$('#ficheContenu [data-areel]').forEach(inp => inp.addEventListener('change', () => {
             const i = parseInt(inp.dataset.i, 10);
@@ -1975,6 +2211,7 @@
         usr: '<svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-3.6 3.4-5.5 6.5-5.5s5.7 1.9 6.5 5.5M16 4.5a3.5 3.5 0 0 1 0 7M18.5 14.8c1.6.8 2.6 2.5 3 5.2"/></svg>',
         pos: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M5.6 18.4l2.1-2.1M16.3 7.7l2.1-2.1"/></svg>',
         bib: '<svg viewBox="0 0 24 24"><path d="M4 5h5v15H4zM10 5h5v15h-5zM16 6l3.5-1 3 14-3.5 1z"/></svg>',
+        cal: '<svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4M12 14v3"/></svg>',
         chev: '<svg viewBox="0 0 24 24" class="gx-chev"><path d="m9 6 6 6-6 6"/></svg>',
         plus: '<svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>',
         dots: '<svg viewBox="0 0 24 24" class="gx-dots"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg>',
@@ -2007,7 +2244,9 @@
                 { k: 'postes', ico: SVG_G.pos, t: 'Postes & taux',
                   s: etat.postes.filter(p => !p.isMachine).length + ' main-d\x27œuvre · ' + etat.postes.filter(p => p.isMachine).length + ' machines' },
                 { k: 'biblio', ico: SVG_G.bib, t: 'Achats & fournisseurs',
-                  s: (etat.achatsBib.length + etat.fournisseursBib.length) + ' libellés proposés' }] }
+                  s: (etat.achatsBib.length + etat.fournisseursBib.length) + ' libellés proposés' },
+                { k: 'alertes', ico: SVG_G.cal, t: 'Alertes d\x27échéance',
+                  s: 'J-' + etat.reglages.alerteJours + ' · ' + etat.reglages.alerteTemps + ' % du délai / ' + etat.reglages.alerteHeures + ' % des heures' }] }
         ];
     }
     const PANNEAUX_GESTION = {};
@@ -2695,7 +2934,49 @@
         }));
     }
 
+    /* ── Alertes d'échéance : les trois seuils, avec l'effet immédiat sur les affaires ── */
+    function panneauAlertes() {
+        const r = etat.reglages;
+        const champ = (id, val, min, max, unite) => '<input type="number" id="' + id + '" min="' + min + '" max="' + max + '" value="' + val
+            + '" class="gx-seuil" aria-label="' + unite + '"><span>' + unite + '</span>';
+        return enteteGestion('Alertes d\x27échéance', 'Une affaire en cours dont l\x27échéance est suivie passe « À surveiller » dans l\x27un de ces deux cas, et « En retard » une fois la date dépassée.')
+            + '<div class="gx-carte gx-regles">'
+            + '<div class="gx-regle"><span class="gx-regle-n">1</span><p>La livraison est dans moins de '
+            + champ('rAlerteJours', r.alerteJours, 0, 90, 'jours') + '</p></div>'
+            + '<div class="gx-regle"><span class="gx-regle-n">2</span><p>Plus de ' + champ('rAlerteTemps', r.alerteTemps, 1, 100, '% du délai')
+            + ' est écoulé, alors que moins de ' + champ('rAlerteHeures', r.alerteHeures, 1, 100, '% des heures du devis') + ' sont pointées</p></div>'
+            + '<div class="gx-regles-pied"><span id="apercuAlertes"></span>'
+            + '<button type="button" class="btn btn-arc btn-sm" id="btnEnrAlertes">Enregistrer</button></div></div>';
+    }
+    function brancherAlertes() {
+        const lire = () => ({ alerteJours: parseInt($('#rAlerteJours').value, 10) || 0,
+                              alerteTemps: parseInt($('#rAlerteTemps').value, 10) || 1,
+                              alerteHeures: parseInt($('#rAlerteHeures').value, 10) || 1 });
+        const apercu = () => {
+            const garde = etat.reglages;
+            etat.reglages = lire();
+            const L = affairesEnAlerte();
+            etat.reglages = garde;
+            $('#apercuAlertes').textContent = 'Avec ces réglages : ' + (L.length
+                ? L.length + (L.length > 1 ? ' affaires à surveiller' : ' affaire à surveiller')
+                  + ' (' + L.slice(0, 4).map(a => a.name).join(', ') + (L.length > 4 ? '…' : '') + ')'
+                : 'aucune affaire à surveiller');
+        };
+        apercu();
+        $$('#gestionContenu .gx-seuil').forEach(i2 => i2.addEventListener('input', apercu));
+        $('#btnEnrAlertes').addEventListener('click', async () => {
+            try {
+                const r = await api('/reglages', 'POST', lire());
+                etat.reglages = r.reglages;
+                majBadgeAffaires();
+                rendreGestion();
+                toast('Seuils d\x27alerte enregistrés');
+            } catch (err) { toast(err.message, true); }
+        });
+    }
+
     Object.assign(PANNEAUX_GESTION, {
+        alertes: [panneauAlertes, brancherAlertes],
         entreprise: [panneauEntreprise, brancherEntreprise],
         clients: [panneauClients, brancherClients],
         utilisateurs: [panneauUtilisateurs, brancherUtilisateurs],

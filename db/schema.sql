@@ -52,6 +52,20 @@ CREATE TABLE IF NOT EXISTS affaires (
 );
 CREATE INDEX IF NOT EXISTS affaires_client_idx ON affaires(client_id);
 CREATE INDEX IF NOT EXISTS affaires_statut_idx ON affaires(statut);
+-- échéancier (ajouté après la mise en service) : démarrage, livraison promise,
+-- et suivi activé pour les alertes
+ALTER TABLE affaires ADD COLUMN IF NOT EXISTS date_debut DATE;
+ALTER TABLE affaires ADD COLUMN IF NOT EXISTS date_livraison DATE;
+ALTER TABLE affaires ADD COLUMN IF NOT EXISTS suivi_echeance BOOLEAN NOT NULL DEFAULT FALSE;
+
+-- Réglages des alertes d'échéance (une seule ligne)
+CREATE TABLE IF NOT EXISTS reglages (
+    id             INT PRIMARY KEY DEFAULT 1 CHECK (id = 1),
+    alerte_jours   INT NOT NULL DEFAULT 7,    -- prévenir N jours avant la livraison
+    alerte_temps   INT NOT NULL DEFAULT 70,   -- % du délai écoulé...
+    alerte_heures  INT NOT NULL DEFAULT 50    -- ...alors que moins de % des heures sont pointées
+);
+INSERT INTO reglages (id) VALUES (1) ON CONFLICT (id) DO NOTHING;
 
 -- Heures pointées. entered_by garde le nom saisi à l'époque ; user_id le
 -- relie au compte quand il existe (le nom affiché suit alors le compte).
