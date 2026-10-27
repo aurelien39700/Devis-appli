@@ -720,12 +720,19 @@ app.delete('/api/users/:id', route('Erreur de suppression', async (req, res) => 
 }));
 
 // Route de health check (vérifie aussi la base)
-app.get('/health', async (req, res) => {
+// Render appelle /health en continu : cette route ne touche PAS la base, sinon
+// Neon ne se met jamais en veille et consomme son quota de calcul 24 h/24.
+app.get('/health', (req, res) => {
+    res.status(200).json({ status: 'ok', timestamp: new Date().toISOString() });
+});
+
+// Vérification ponctuelle de la base (à appeler à la main, pas en continu)
+app.get('/health/db', async (req, res) => {
     try {
         await db.query('SELECT 1');
         res.status(200).json({ status: 'ok', db: 'ok', timestamp: new Date().toISOString() });
     } catch (error) {
-        res.status(503).json({ status: 'degraded', db: 'down', timestamp: new Date().toISOString() });
+        res.status(503).json({ status: 'degraded', db: 'down', erreur: error.message, timestamp: new Date().toISOString() });
     }
 });
 

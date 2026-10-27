@@ -58,7 +58,7 @@ perdues.
 5. **Déployer** : **Manual Deploy** → **Deploy latest commit**.
 6. **Vérifier** :
    ```bash
-   curl https://somepre-suivi.onrender.com/health
+   curl https://somepre-suivi.onrender.com/health/db
    # {"status":"ok","db":"ok",...}
    ```
    puis ouvrir l'application et contrôler quelques affaires.
