@@ -116,7 +116,7 @@ async function donneesEspace(session, { calculerSynthese, montantsClient }) {
             // la page devis existante (accepter / refuser), en attente de réponse
             lien: a.statut === 'envoye' && a.token ? '/client.html?t=' + encodeURIComponent(a.token) : null,
             commentaires: commentaires.filter(c => c.affaireId === a.id)
-                .map(c => ({ auteur: c.auteur, texte: c.texte, date: c.date }))
+                .map(c => ({ id: c.id, auteur: c.auteur, texte: c.texte, date: c.date, mien: c.accesId === session.id }))
         })),
         terminees: terminees.map(a => ({ id: a.id, ref: a.ref, description: a.description, fin: a.fin, montant: a.montant })),
         // les deux mois précédents (total des terminées), pour situer le mois en cours
@@ -217,6 +217,17 @@ module.exports = function brancherEspace(app, { route, montantsClient, calculerS
 
     // Le client ajuste lui-même son forfait mensuel (tracé, visible dans Gestion)
     // Un commentaire du client sur une de ses affaires en cours (lu dans l'atelier)
+    // Le client supprime un de ses propres commentaires
+    app.delete('/api/espace/commentaire/:cid', exigerClient(async (req, res) => {
+        if (!/^\d{1,18}$/.test(req.params.cid)) return res.status(404).json({ error: 'Commentaire introuvable' });
+        const { rowCount } = await db.query(
+            `DELETE FROM affaire_commentaires c USING affaires a
+             WHERE c.id = $1 AND c.acces_id = $2 AND a.id = c.affaire_id AND a.client_id = $3`,
+            [req.params.cid, req.client.id, req.client.client_id]);
+        if (!rowCount) return res.status(404).json({ error: 'Commentaire introuvable' });
+        res.json(await donneesEspace(req.client, calculs));
+    }));
+
     app.post('/api/espace/commentaire', exigerClient(async (req, res) => {
         const texte = String(req.body.texte || '').trim();
         if (!texte) return res.status(400).json({ error: 'Écrivez votre commentaire' });

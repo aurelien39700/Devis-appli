@@ -154,6 +154,7 @@
         $('#syncEtat').textContent = 'Synchronisé';
         $('#syncEtat').classList.remove('hors');
         majBadgeAffaires();
+        signalerNouveauxCommentaires();
         synchroniserDroits();
     }
 
@@ -171,6 +172,31 @@
             al.textContent = na;
             al.title = na + (na > 1 ? ' affaires à surveiller' : ' affaire à surveiller');
         }
+        // commentaires des clients pas encore lus (admin)
+        const bc = $('#badgeCommentaires');
+        if (bc) {
+            const nc = estAdmin() ? commentairesNonLus().length : 0;
+            bc.hidden = !nc;
+            bc.textContent = nc;
+            bc.title = nc + (nc > 1 ? ' commentaires clients non lus' : ' commentaire client non lu');
+        }
+    }
+    const commentairesNonLus = () => etat.commentaires.filter(x => !x.lu);
+    // Notification : un commentaire arrivé depuis le dernier chargement
+    let commentairesConnus = null;
+    function signalerNouveauxCommentaires() {
+        if (!estAdmin()) return;
+        const ids = new Set(etat.commentaires.map(x => x.id));
+        if (commentairesConnus) {
+            const neufs = commentairesNonLus().filter(x => !commentairesConnus.has(x.id));
+            if (neufs.length) {
+                const x = neufs[neufs.length - 1];
+                const a = etat.affaires.find(y => y.id === x.affaireId);
+                toast(neufs.length > 1 ? neufs.length + ' nouveaux commentaires clients'
+                    : 'Nouveau commentaire de ' + x.auteur + (a ? ' sur ' + a.name : ''));
+            }
+        }
+        commentairesConnus = ids;
     }
 
     /* ═══════════════ échéancier : livraison promise et alertes ═══════════════ */
@@ -330,7 +356,6 @@
         } finally {
             bouton.disabled = false;
         }
-        try { localStorage.setItem('atelier_utilisateur', JSON.stringify(etat.moi)); } catch (ex) { /* sans stockage */ }
         $('#codeAcces').value = '';
         await demarrerApp();
         if (codeParDefaut) toast('Code admin par défaut : changez-le dans Gestion › Utilisateurs', true);
@@ -880,7 +905,24 @@
                 + '</div>';
         }).join('');
 
-        // les affaires à surveiller passent devant tout le reste
+        // les commentaires clients non lus passent devant tout (une ligne par affaire)
+        const parAffaire = {};
+        if (estAdmin()) commentairesNonLus().forEach(x => { (parAffaire[x.affaireId] = parAffaire[x.affaireId] || []).push(x); });
+        const commentees = Object.keys(parAffaire).map(id => etat.affaires.find(a => a.id === id)).filter(Boolean);
+        let blocComs = '';
+        if (commentees.length) {
+            blocComs = '<div class="surveiller coms-clients"><div class="section-lab-ligne"><span class="eyebrow section-lab coms-lab">Commentaires clients · '
+                + commentees.length + '</span></div><div class="surveiller-liste">' + commentees.map(a => {
+                    const liste = parAffaire[a.id], dernier = liste[liste.length - 1];
+                    const c = etat.clients.find(x => x.id === a.clientId);
+                    return '<button class="surveiller-ligne com-ligne" data-fiche="' + attr(a.id) + '">'
+                        + '<span class="surveiller-id"><b>' + esc(a.name) + '</b><span>' + esc(c ? c.name : '') + '</span></span>'
+                        + '<span class="surveiller-raison">' + esc(dernier.auteur) + ' : « ' + esc(dernier.texte.length > 90 ? dernier.texte.slice(0, 90) + '…' : dernier.texte) + ' »'
+                        + (liste.length > 1 ? ' (+' + (liste.length - 1) + ')' : '') + '</span></button>';
+                }).join('') + '</div></div>';
+        }
+
+        // les affaires à surveiller passent devant le reste
         const alertes = (!etat.filtre || etat.filtre === 'en_cours') ? affairesEnAlerte().filter(correspondRecherche) : [];
         if (alertes.length) {
             html = '<div class="surveiller"><div class="section-lab-ligne"><span class="eyebrow section-lab surveiller-lab">À surveiller · '
@@ -893,6 +935,7 @@
                         + pastilleEcheance(a, true) + '</button>';
                 }).join('') + '</div></div>' + html;
         }
+        html = blocComs + html;
 
         const archivees = etat.affaires.filter(a => stadeDe(a) === 'archivee' && correspondRecherche(a));
         if (!etat.filtre && archivees.length) {
@@ -1576,6 +1619,7 @@
             + syntheseHtml(a, d, enChiffrage, enRegie, modifiable);
 
         brancherFiche(a, d, modifiable);
+        brancherCommentaires(a);
         marquerCommentairesLus(a);
     }
 
@@ -1586,15 +1630,29 @@
         return '<div class="bloc"><div class="titre"><h2>Commentaires du client</h2></div><div class="coms">'
             + liste.slice().reverse().map(x => '<div class="com' + (x.lu ? '' : ' neuf') + '"><div class="com-t"><b>' + esc(x.auteur)
                 + '</b><span>' + new Date(x.date).toLocaleString('fr-FR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' })
-                + '</span>' + (x.lu ? '' : '<span class="com-neuf">nouveau</span>') + '</div><p>' + esc(x.texte) + '</p></div>').join('')
+                + '</span>' + (x.lu ? '' : '<span class="com-neuf">nouveau</span>')
+                + (estAdmin() ? '<button type="button" class="com-suppr" data-suppr-com="' + attr(x.id) + '">Supprimer</button>' : '') + '</div><p>' + esc(x.texte) + '</p></div>').join('')
             + '</div></div>';
     }
     function marquerCommentairesLus(a) {
         const nonLus = etat.commentaires.filter(x => x.affaireId === a.id && !x.lu);
         if (!nonLus.length || !estAdmin()) return;
         api('/affaires/' + a.id + '/commentaires/lu', 'POST')
-            .then(() => nonLus.forEach(x => { x.lu = true; }))
+            .then(() => { nonLus.forEach(x => { x.lu = true; }); majBadgeAffaires(); })
             .catch(() => { /* retentera à la prochaine ouverture */ });
+    }
+    // supprimer un commentaire du client (après confirmation)
+    function brancherCommentaires(a) {
+        $$('#ficheContenu [data-suppr-com]').forEach(b => b.addEventListener('click', async () => {
+            if (!confirm('Supprimer ce commentaire du client ? Il disparaît aussi de son espace.')) return;
+            try {
+                await api('/affaires/' + a.id + '/commentaires/' + b.dataset.supprCom, 'DELETE');
+                etat.commentaires = etat.commentaires.filter(x => x.id !== b.dataset.supprCom);
+                majBadgeAffaires();
+                rendreFiche();
+                toast('Commentaire supprimé');
+            } catch (err) { toast(err.message, true); }
+        }));
     }
 
     /* ── bloc Livraison de la fiche : calendrier, raccourcis, suivi, avancement ── */
@@ -3385,7 +3443,6 @@
         if (type === etat.moi.type && u.name === etat.moi.name) return;
         const perdu = etat.moi.type === 'admin' && type !== 'admin';
         etat.moi = { type: type, name: u.name, userId: u.id };
-        try { localStorage.setItem('atelier_utilisateur', JSON.stringify(etat.moi)); } catch (e) { /* sans stockage */ }
         appliquerDroits();
         if (perdu && etat.vue !== 'pointage') { aller('pointage'); rendrePointage(); }
         toast(type === 'admin' ? 'Vous avez maintenant les droits admin' : 'Vos droits admin ont été retirés');
@@ -3409,25 +3466,23 @@
         rendrePointage();
     }
 
+    // Qui est connecté : toujours demandé au serveur (session en cookie HttpOnly,
+    // illisible par le JavaScript). Rien sur l'identité n'est gardé dans le
+    // navigateur ; l'ancienne copie (versions précédentes) est effacée.
     (async function init() {
-        let sauve = null;
-        try { sauve = JSON.parse(localStorage.getItem('atelier_utilisateur') || 'null'); } catch (e) { /* illisible */ }
+        try { localStorage.removeItem('atelier_utilisateur'); } catch (e) { /* sans stockage */ }
         const [, session] = await Promise.all([
             preparerConnexion(),
             api('/moi').then(d => { codeParDefaut = !!d.codeParDefaut; return d.moi; }, err => err)
         ]);
         if (session && !(session instanceof Error)) {
             etat.moi = session;
-            try { localStorage.setItem('atelier_utilisateur', JSON.stringify(etat.moi)); } catch (e) { /* sans stockage */ }
             await demarrerApp();
             if (codeParDefaut) toast('Code admin par défaut : changez-le dans Gestion › Utilisateurs', true);
-        } else if (session instanceof Error && !session.status && sauve) {
-            // serveur injoignable : on garde la personne connue (hors ligne, comme avant)
-            etat.moi = sauve;
-            await demarrerApp();
-        } else {
-            // pas de session (ou expirée) : écran de connexion
-            try { localStorage.removeItem('atelier_utilisateur'); } catch (e) { /* sans stockage */ }
+        } else if (session instanceof Error && !session.status) {
+            const err = $('#erreurConnexion');
+            err.textContent = 'Serveur injoignable : vérifiez la connexion puis rechargez la page';
+            err.classList.add('show');
         }
     })();
 })();

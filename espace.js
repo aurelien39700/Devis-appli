@@ -158,6 +158,7 @@
                       ['Livraison', x.livraison ? dateFr(x.livraison) : 'date à fixer', 1]];
             echanges = '<div class="echanges"><h3>Vos commentaires</h3>'
                 + (x.commentaires.length ? '<ul class="coms">' + x.commentaires.map(c => '<li><span class="com-t">' + esc(c.auteur) + ' · ' + quand(c.date)
+                    + (c.mien ? '<button type="button" class="com-suppr" data-suppr-com="' + esc(c.id) + '">Supprimer</button>' : '')
                     + '</span><p>' + esc(c.texte) + '</p></li>').join('') + '</ul>' : '')
                 + '<form class="saisie-com" data-com-form="' + esc(x.id) + '"><textarea class="in" rows="3" maxlength="1000" aria-label="Commentaire sur '
                 + esc(x.ref) + '" placeholder="Une précision, une question, une urgence…"></textarea>'
@@ -207,6 +208,20 @@
             return;
         }
         if (ev.target.closest('[data-retour]')) { detail = false; rerendre(); return; }
+        // supprimer un de ses commentaires : un second clic confirme
+        const suppr = ev.target.closest('[data-suppr-com]');
+        if (suppr) {
+            if (!suppr.classList.contains('confirmer')) {
+                suppr.classList.add('confirmer');
+                suppr.textContent = 'Confirmer la suppression';
+                return;
+            }
+            suppr.disabled = true;
+            api('/commentaire/' + encodeURIComponent(suppr.dataset.supprCom), 'DELETE')
+                .then(d => { donnees = d; rerendre(); })
+                .catch(e => { suppr.disabled = false; suppr.textContent = message(e); });
+            return;
+        }
         if (ev.target.closest('#btnAjuster')) ouvrirForfait();
     });
     $('#ecContenu').addEventListener('submit', async ev => {

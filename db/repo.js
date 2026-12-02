@@ -253,8 +253,8 @@ async function userIdParNom(client, nom) {
 // Commentaires des clients (espace client), du plus ancien au plus récent
 async function listCommentaires(where = '', params = []) {
     const { rows } = await query(
-        `SELECT id, affaire_id, auteur, texte, lu, cree_le FROM affaire_commentaires ${where} ORDER BY cree_le, id`, params);
-    return rows.map(r => ({ id: r.id, affaireId: r.affaire_id, auteur: r.auteur, texte: r.texte, lu: r.lu, date: r.cree_le }));
+        `SELECT id, affaire_id, acces_id, auteur, texte, lu, cree_le FROM affaire_commentaires ${where} ORDER BY cree_le, id`, params);
+    return rows.map(r => ({ id: r.id, affaireId: r.affaire_id, accesId: r.acces_id, auteur: r.auteur, texte: r.texte, lu: r.lu, date: r.cree_le }));
 }
 
 module.exports = {

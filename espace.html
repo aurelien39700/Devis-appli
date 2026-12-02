@@ -166,6 +166,9 @@ a.pill{border-color:currentColor;}
 .echanges .coms{list-style:none;margin:0;padding:0;display:grid;gap:6px;}
 .echanges .coms li{background:var(--paper-2);border-radius:8px;padding:8px 12px;}
 .echanges .coms p{margin:2px 0 0;font-size:14px;white-space:pre-wrap;overflow-wrap:anywhere;}
+.com-suppr{border:0;background:none;padding:0;margin-left:10px;color:var(--ink-dim);font-size:12px;font-weight:600;}
+.com-suppr:hover{color:var(--stop);}
+.com-suppr.confirmer{color:var(--stop);}
 @media (max-width:860px){
   .c-grille{grid-template-columns:minmax(0,1fr);}
   .c-grille:not(.detail) .fiche{display:none;}
@@ -446,6 +449,6 @@ html.intro-active,html.intro-active body{overflow:hidden;}
   <button type="button" class="intro-passer">Passer</button>
 </div>
 
-<script src="espace.js?v=20261202-4"></script>
+<script src="espace.js?v=20261202-5"></script>
 </body>
 </html>

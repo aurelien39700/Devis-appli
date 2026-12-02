@@ -903,6 +903,13 @@ html.theme-fondu,html.theme-fondu *,html.theme-fondu *::before,html.theme-fondu 
 .carte-ech{margin-top:8px;}
 .nav-alerte{font-family:var(--f-data);font-size:10.5px;font-weight:700;padding:1px 7px;border-radius:20px;background:var(--stop);color:#fff;margin-left:4px;}
 .nav-alerte[hidden]{display:none;}
+/* commentaires clients : pastille du menu, bandeau de la liste, suppression */
+.nav-com{font-family:var(--f-data);font-size:10.5px;font-weight:700;padding:1px 7px;border-radius:20px;background:var(--arc);color:var(--on-arc);margin-left:4px;}
+.nav-com[hidden]{display:none;}
+.coms-lab{color:var(--arc);}
+.com-ligne{border-color:var(--arc-line);}
+.com-suppr{margin-left:auto;border:none;background:none;padding:0;color:var(--ink-dim);font:inherit;font-size:12px;font-weight:600;cursor:pointer;}
+.com-suppr:hover{color:var(--stop);}
 .surveiller{margin-bottom:22px;}
 .surveiller-lab{color:var(--stop);}
 .surveiller-liste{display:flex;flex-direction:column;gap:7px;}
@@ -1004,6 +1011,7 @@ html.theme-fondu,html.theme-fondu *,html.theme-fondu *::before,html.theme-fondu 
   .pl-tete,.pl-ligne{grid-template-columns:120px minmax(0,1fr);}
   .pl-grille{min-width:calc(120px + var(--nbsem) * 52px);}
   .nav-alerte{position:absolute;top:5px;left:calc(50% - 26px);margin:0;font-size:9.5px;padding:0 5px;}
+  .nav-com{position:absolute;top:5px;left:calc(50% + 10px);margin:0;font-size:9.5px;padding:0 5px;}
 }
 
 /* ══════════════ CINÉMATIQUE D'OUVERTURE : la lame Somépré ══════════════
@@ -1320,6 +1328,7 @@ html.intro-active,html.intro-active body{overflow:hidden;}
         <span>Affaires</span>
         <span class="nav-badge" id="badgeAffaires">0</span>
         <span class="nav-alerte" id="badgeAlertes" hidden>0</span>
+        <span class="nav-com" id="badgeCommentaires" hidden>0</span>
       </button>
       <button class="nav-item" data-vue="gestion" data-admin>
         <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M18.4 5.6l-2.1 2.1M7.7 16.3l-2.1 2.1"/></svg>
@@ -1569,6 +1578,6 @@ html.intro-active,html.intro-active body{overflow:hidden;}
 </div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
-<script src="atelier.js?v=20261202-2"></script>
+<script src="atelier.js?v=20261202-4"></script>
 </body>
 </html>

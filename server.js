@@ -318,6 +318,15 @@ async function demarrerAffaire(c, affaireId) {
 
 // DELETE - Supprimer une affaire (ses entrées, son devis et ses achats suivent en cascade)
 // Les commentaires du client sur une affaire ont été lus (fiche ouverte)
+// Supprimer un commentaire du client (admin)
+app.delete('/api/affaires/:id/commentaires/:cid', route('Erreur de suppression', async (req, res) => {
+    if (!/^\d{1,18}$/.test(req.params.cid)) return res.status(404).json({ error: 'Commentaire introuvable' });
+    const { rowCount } = await db.query('DELETE FROM affaire_commentaires WHERE id = $1 AND affaire_id = $2',
+        [req.params.cid, req.params.id]);
+    if (!rowCount) return res.status(404).json({ error: 'Commentaire introuvable' });
+    res.json({ success: true });
+}));
+
 app.post('/api/affaires/:id/commentaires/lu', route('Erreur de mise à jour', async (req, res) => {
     await db.query('UPDATE affaire_commentaires SET lu = TRUE WHERE affaire_id = $1 AND NOT lu', [req.params.id]);
     res.json({ success: true });
