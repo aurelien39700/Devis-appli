@@ -2494,6 +2494,7 @@
         pos: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M5.6 18.4l2.1-2.1M16.3 7.7l2.1-2.1"/></svg>',
         bib: '<svg viewBox="0 0 24 24"><path d="M4 5h5v15H4zM10 5h5v15h-5zM16 6l3.5-1 3 14-3.5 1z"/></svg>',
         cal: '<svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4M12 14v3"/></svg>',
+        arc: '<svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="5" rx="1"/><path d="M5 9v10a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9M10 13h4"/></svg>',
         cle: '<svg viewBox="0 0 24 24"><circle cx="8" cy="15" r="4.5"/><path d="M11.2 11.8 20 3M16.5 6.5l3 3M14 9l2.5 2.5"/></svg>',
         chev: '<svg viewBox="0 0 24 24" class="gx-chev"><path d="m9 6 6 6-6 6"/></svg>',
         plus: '<svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>',
@@ -2529,6 +2530,7 @@
                   s: etat.postes.filter(p => !p.isMachine).length + ' main-d\x27œuvre · ' + etat.postes.filter(p => p.isMachine).length + ' machines' },
                 { k: 'biblio', ico: SVG_G.bib, t: 'Achats & fournisseurs',
                   s: (etat.achatsBib.length + etat.fournisseursBib.length) + ' libellés proposés' },
+                { k: 'archives', ico: SVG_G.arc, t: 'Affaires archivées', s: resumeArchives() },
                 { k: 'alertes', ico: SVG_G.cal, t: 'Alertes d\x27échéance',
                   s: 'J-' + etat.reglages.alerteJours + ' · ' + etat.reglages.alerteTemps + ' % du délai / ' + etat.reglages.alerteHeures + ' % des heures' }] }
         ];
@@ -3417,6 +3419,84 @@
         });
     }
 
+    /* ── Affaires archivées : les retrouver (recherche, client) et les réactiver ── */
+    const archivees = () => etat.affaires.filter(a => stadeDe(a) === 'archivee');
+    function resumeArchives() {
+        const n = archivees().length;
+        return n ? n + (n > 1 ? ' affaires archivées' : ' affaire archivée') : 'Aucune affaire archivée';
+    }
+    // date de fin : celle du passage en « terminée », sinon la dernière saisie
+    function finAffaire(a) {
+        if (a.termineeLe) return String(a.termineeLe).slice(0, 10);
+        const der = etat.entries.filter(e => e.affaireId === a.id).reduce((m, e) => String(e.date) > m ? String(e.date) : m, '');
+        return der ? der.slice(0, 10) : '';
+    }
+    function panneauArchives() {
+        const liste = archivees().map(a => ({ a: a, fin: finAffaire(a), c: etat.clients.find(x => x.id === a.clientId) }))
+            .sort((x, y) => String(y.fin).localeCompare(String(x.fin)) || Number(y.a.id) - Number(x.a.id));
+        const clients = Array.from(new Set(liste.map(x => x.c ? x.c.name : ''))).filter(Boolean).sort((x, y) => x.localeCompare(y, 'fr'));
+        return enteteGestion('Affaires archivées', 'Retrouvez une affaire archivée et réactivez-la si besoin : elle reprend sa place dans la liste des affaires.')
+            + (liste.length ? '<div class="gx-outils"><input type="search" id="arcRecherche" placeholder="Rechercher une affaire, une description…" aria-label="Rechercher une affaire archivée" autocomplete="off">'
+                + '<select id="arcClient" class="gx-arc-select" aria-label="Filtrer par client"><option value="">Tous les clients</option>'
+                + clients.map(n => '<option value="' + attr(n) + '">' + esc(n) + '</option>').join('') + '</select>'
+                + '<span class="gx-arc-compte" id="arcCompte">' + liste.length + ' affaire' + (liste.length > 1 ? 's' : '') + '</span></div>'
+                + '<div class="gx-arc-liste">' + liste.map(x => {
+                    const a = x.a, h = heuresAffaire(a.id);
+                    return '<div class="gx-carte gx-arc" data-arc="' + attr(a.id) + '" data-arc-client="' + attr(x.c ? x.c.name : '') + '" data-arc-texte="'
+                        + attr((a.name + ' ' + (a.description || '') + ' ' + (x.c ? x.c.name : '')).toLowerCase()) + '">'
+                        + '<div class="gx-arc-id"><b>' + esc(a.name) + '</b><span>' + esc(x.c ? x.c.name : 'Sans client') + '</span>'
+                        + (a.description ? '<small>' + esc(a.description) + '</small>' : '') + '</div>'
+                        + '<div class="gx-arc-chiffres"><span>' + (x.fin ? 'Terminée le ' + dateFrCourt(x.fin) : 'Date de fin inconnue') + '</span>'
+                        + '<span>' + h1(h) + ' h · ' + eur(prixReelAffaire(a)) + '</span></div>'
+                        + '<div class="gx-arc-actions"><button type="button" class="btn btn-sm" data-arc-ouvrir="' + attr(a.id) + '">Ouvrir</button>'
+                        + '<button type="button" class="btn btn-arc btn-sm" data-arc-reactiver="' + attr(a.id) + '">Réactiver</button></div>'
+                        + '<div class="gx-arc-choix" data-arc-choix="' + attr(a.id) + '" hidden><span>Réactiver ' + esc(a.name) + ' :</span>'
+                        + '<button type="button" class="btn btn-arc btn-sm" data-arc-statut="en_cours">Remettre en cours</button>'
+                        + '<button type="button" class="btn btn-sm" data-arc-statut="terminee">Remettre en terminée</button>'
+                        + '<button type="button" class="btn btn-sm" data-arc-annule>Annuler</button></div></div>';
+                }).join('') + '</div><p class="gx-vide-bloc" id="arcAucune" hidden>Aucune affaire archivée ne correspond.</p>'
+                : '<div class="gx-carte gx-vide-bloc">Aucune affaire archivée. Les affaires terminées s\x27archivent depuis la liste des affaires.</div>');
+    }
+    const dateFrCourt = iso => versDate(iso).toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit', year: 'numeric' });
+    function brancherArchives() {
+        const filtrer = () => {
+            const q = ($('#arcRecherche').value || '').trim().toLowerCase(), cl = $('#arcClient').value;
+            let n = 0;
+            $$('#gestionContenu [data-arc]').forEach(el => {
+                const voir = (!q || el.dataset.arcTexte.includes(q)) && (!cl || el.dataset.arcClient === cl);
+                el.hidden = !voir;
+                if (voir) n++;
+            });
+            $('#arcCompte').textContent = n + ' affaire' + (n > 1 ? 's' : '');
+            $('#arcAucune').hidden = n > 0;
+        };
+        if ($('#arcRecherche')) {
+            $('#arcRecherche').addEventListener('input', filtrer);
+            $('#arcClient').addEventListener('change', filtrer);
+        }
+        $$('#gestionContenu [data-arc-ouvrir]').forEach(b => b.addEventListener('click', () => {
+            etat.ficheId = b.dataset.arcOuvrir;
+            ouvrirFiche();
+        }));
+        $$('#gestionContenu [data-arc-reactiver]').forEach(b => b.addEventListener('click', () => {
+            $$('#gestionContenu [data-arc-choix]').forEach(c => { c.hidden = true; });
+            $('#gestionContenu [data-arc-choix="' + b.dataset.arcReactiver + '"]').hidden = false;
+        }));
+        $$('#gestionContenu [data-arc-annule]').forEach(b => b.addEventListener('click', () => { b.closest('[data-arc-choix]').hidden = true; }));
+        $$('#gestionContenu [data-arc-statut]').forEach(b => b.addEventListener('click', async () => {
+            const id = b.closest('[data-arc-choix]').dataset.arcChoix;
+            const a = etat.affaires.find(x => x.id === id);
+            const statut = b.dataset.arcStatut;
+            b.disabled = true;
+            try {
+                await api('/affaires/' + id + '/statut', 'PUT', { statut: statut });
+                await chargerTout();
+                rendreGestion();
+                toast(a.name + (statut === 'en_cours' ? ' est de nouveau en cours' : ' est de nouveau dans les terminées'));
+            } catch (err) { b.disabled = false; toast(err.message, true); }
+        }));
+    }
+
     /* ── Achats & fournisseurs : deux bibliothèques de libellés, avec leur usage ── */
     function usageBibliotheques() {
         const achats = {}, fourn = {};
@@ -3514,6 +3594,7 @@
         clients: [panneauClients, brancherClients],
         utilisateurs: [panneauUtilisateurs, brancherUtilisateurs],
         acces: [panneauAccesClients, brancherAccesClients],
+        archives: [panneauArchives, brancherArchives],
         postes: [panneauPostes, brancherPostes],
         biblio: [panneauBibliotheques, brancherBibliotheques]
     });

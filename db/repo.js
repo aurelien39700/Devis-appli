@@ -33,7 +33,9 @@ const affaireApi = r => sansNull({
     suiviEcheance: !!r.suivi_echeance,
     // prix de vente HT fixé à la main (absent = calculé)
     prixManuel: r.prix_vente_manuel,
-    livraisonParClient: !!r.livraison_par_client
+    livraisonParClient: !!r.livraison_par_client,
+    // fin de l'affaire (passage en « terminée »), absente sinon
+    termineeLe: r.terminee_le
 });
 
 const entryApi = r => ({
