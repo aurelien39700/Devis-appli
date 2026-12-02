@@ -96,28 +96,22 @@
             + '</button>';
     }
 
-    // L'en-tête du groupe des terminées : la jauge du forfait
-    function enteteForfait(d, liste) {
-        const debut = versDate(d.mois);
+    // La jauge du forfait, en grand tout en haut : un segment par affaire terminée
+    // du mois (teinte de sa pastille dans la liste), surligné quand elle est ouverte.
+    function jaugeHaut(d) {
         const f = d.forfait;
-        const tete = '<div class="g-h"><b>Terminées en ' + debut.toLocaleDateString('fr-FR', { month: 'long' }) + '</b>'
-            + '<span class="g-n">' + liste.length + '</span>'
-            + '<span class="g-somme"><b>' + eur(d.encours) + '</b>' + (f ? ' / ' + eur(f.montant) : '') + ' HT</span></div>';
-        if (!f) return tete + '<div class="barre"></div>';
-        const p = d.encours / f.montant;
+        const mois = versDate(d.mois).toLocaleDateString('fr-FR', { month: 'long' });
+        const tete = '<div class="jh-l"><span class="jh-mois">Forfait ' + mois + '</span>'
+            + '<span class="jh-val"><b>' + eur(d.encours) + '</b>' + (f ? '<span> / ' + eur(f.montant) + ' HT</span>' : '<span> HT</span>') + '</span>'
+            + (f ? '<button type="button" class="lien" id="btnAjuster">Ajuster</button>' : '') + '</div>';
+        if (!f) return '<section class="bloc jauge-haut">' + tete + '</section>';
         const echelle = Math.max(f.montant, d.encours);   // en dépassement, la limite du forfait reste marquée
-        const segments = liste.map((x, i) => '<i data-seg="' + esc(cle('t', x)) + '" class="' + (cle('t', x) === choisie ? 'on' : '')
-            + '" style="--w:' + (x.montant / echelle * 100).toFixed(2) + '%;background:' + teinte(i) + '" title="' + esc(x.ref) + ' · ' + eur(x.montant) + '"></i>').join('');
+        const segments = d.terminees.map((x, i) => '<i class="' + (cle('t', x) === choisie ? 'on' : '') + '" style="--w:'
+            + (x.montant / echelle * 100).toFixed(2) + '%;background:' + teinte(i) + '" title="' + esc(x.ref) + ' · ' + eur(x.montant) + '"></i>').join('');
         const limite = d.encours > f.montant ? '<span class="limite" style="left:' + (f.montant / echelle * 100).toFixed(2) + '%"></span>' : '';
-        const histo = d.historique.map(h => new Date(debut.getFullYear(), debut.getMonth() - h.recul, 1)
-            .toLocaleDateString('fr-FR', { month: 'short' }) + ' ' + '<b' + (h.total > f.montant ? ' class="dep"' : '') + '>' + eur(h.total) + '</b>').join(' · ');
-        return tete
-            + '<div class="barre" role="meter" aria-label="Forfait utilisé" aria-valuemin="0" aria-valuemax="' + f.montant + '" aria-valuenow="' + d.encours + '">'
-            + segments + limite + '</div>'
-            + '<div class="g-pied"><span>' + Math.round(p * 100) + ' % du forfait de ' + eur(f.montant) + ' · '
-            + (p > 1 ? '<b class="dep">dépassement ' + eur(d.encours - f.montant) + '</b>' : 'reste ' + eur(f.montant - d.encours)) + '</span>'
-            + '<button type="button" class="lien" id="btnAjuster">Ajuster</button>'
-            + '<span class="histo">' + histo + '</span></div>';
+        return '<section class="bloc jauge-haut' + (d.encours > f.montant ? ' depasse' : '') + '">' + tete
+            + '<div class="barre" role="meter" aria-label="Forfait utilisé" aria-valuemin="0" aria-valuemax="' + f.montant
+            + '" aria-valuenow="' + d.encours + '">' + segments + limite + '</div></section>';
     }
 
     function listeHTML(d) {
@@ -125,11 +119,10 @@
         return [
             ['v', 'À valider', 'votre décision', 'Aucun devis en attente'],
             ['a', 'À l’atelier', 'sans prix', 'Rien à l’atelier pour le moment'],
-            ['t', '', '', 'Aucune affaire terminée ce mois-ci']
+            ['t', 'Terminées en ' + versDate(d.mois).toLocaleDateString('fr-FR', { month: 'long' }), 'dans le forfait', 'Aucune affaire terminée ce mois-ci']
         ].map(([g, titre, sous, vide]) => {
             const l = G[g];
-            const tete = g === 't' ? enteteForfait(d, l)
-                : '<div class="g-h"><b>' + titre + '</b><span class="g-n">' + l.length + '</span><small>' + sous + '</small></div>';
+            const tete = '<div class="g-h"><b>' + titre + '</b><span class="g-n">' + l.length + '</span><small>' + sous + '</small></div>';
             return '<section class="groupe g-' + g + '">' + tete
                 + (l.length ? '<div class="items">' + l.map((x, i) => itemHTML(g, x, i)).join('') + '</div>' : '<p class="g-vide">' + vide + '</p>')
                 + '</section>';
@@ -172,7 +165,7 @@
         } else {
             const f = d.forfait;
             action = '<div class="action t"><div><b>Terminée le ' + dateFr(x.fin) + ' · ' + eur(x.montant) + ' HT</b><small>'
-                + (f ? Math.round(x.montant / f.montant * 100) + ' % de votre forfait du mois (surligné dans la jauge)' : 'Comptée dans le mois') + '</small></div></div>';
+                + (f ? Math.round(x.montant / f.montant * 100) + ' % du forfait' : '') + '</small></div></div>';
             chrono = [['À l’atelier', ''], ['Terminée', dateFr(x.fin)]];
         }
         return '<button type="button" class="retour" data-retour>‹ Toutes les affaires</button>'
@@ -188,7 +181,7 @@
         const G = groupes(d);
         const toutes = ['v', 'a', 't'].flatMap(g => G[g].map(x => cle(g, x)));
         if (!toutes.includes(choisie)) choisie = toutes[0] || null;
-        $('#ecContenu').innerHTML = '<div class="c-grille' + (detail ? ' detail' : '') + '">'
+        $('#ecContenu').innerHTML = jaugeHaut(d) + '<div class="c-grille' + (detail ? ' detail' : '') + '">'
             + '<nav class="liste" aria-label="Vos affaires">' + listeHTML(d) + '</nav>'
             + '<section class="fiche bloc" aria-live="polite">' + ficheHTML(d) + '</section></div>';
     }

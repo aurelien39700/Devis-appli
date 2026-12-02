@@ -112,7 +112,7 @@ a.pill{border-color:currentColor;}
 .liste{display:grid;gap:22px;}
 .groupe{--g:var(--wait);--gs:var(--wait-soft);border-top:3px solid var(--g);padding-top:10px;}
 .groupe.g-a{--g:var(--ok);--gs:var(--ok-soft);}
-.groupe.g-t{--g:var(--arc);--gs:var(--arc-soft);border-top:0;padding-top:0;}
+.groupe.g-t{--g:var(--arc);--gs:var(--arc-soft);}
 .g-h{display:flex;align-items:center;gap:8px;margin-bottom:8px;flex-wrap:wrap;}
 .g-h b{font-family:var(--f-display);font-size:16px;color:var(--g);}
 .g-n{min-width:22px;height:22px;padding:0 6px;border-radius:11px;background:var(--gs);color:var(--g);font:700 12.5px/22px var(--f-data);text-align:center;}
@@ -130,16 +130,18 @@ a.pill{border-color:currentColor;}
 .item-com{font-size:12px;color:var(--arc);}
 .a-faire{color:var(--arc);}
 .pastille{display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:6px;vertical-align:1px;}
-/* la jauge : séparation du groupe des terminées, un segment par affaire */
-.barre{position:relative;display:flex;gap:2px;height:12px;border-radius:6px;background:var(--paper-3);overflow:hidden;}
+/* la jauge du forfait, en grand tout en haut : un segment par affaire terminée */
+.jauge-haut{padding:18px 22px 20px;display:grid;gap:12px;}
+.jh-l{display:flex;align-items:baseline;gap:6px 16px;flex-wrap:wrap;}
+.jh-mois{font-family:var(--f-display);font-weight:700;font-size:16px;color:var(--ink-mid);}
+.jh-val b{font-family:var(--f-display);font-weight:800;font-size:clamp(30px,4.5vw,44px);letter-spacing:-.03em;white-space:nowrap;}
+.jh-val span{font-size:16px;color:var(--ink-mid);white-space:nowrap;}
+.jh-l .lien{margin-left:auto;padding:0;}
+.depasse .jh-val b{color:var(--stop);}
+.barre{position:relative;display:flex;gap:2px;height:22px;border-radius:11px;background:var(--paper-3);overflow:hidden;}
 .barre i{display:block;height:100%;width:0;flex:none;transition:width .9s cubic-bezier(.2,.8,.2,1);}
-.barre i.on{box-shadow:inset 0 0 0 2px var(--ink);}
-.barre .limite{position:absolute;top:0;bottom:0;width:2px;background:var(--stop);}
-.g-pied{display:flex;align-items:center;gap:4px 14px;flex-wrap:wrap;margin:6px 0 10px;font-size:12.5px;color:var(--ink-mid);}
-.g-pied .lien{font-size:12.5px;padding:0;}
-.g-pied .dep,.histo .dep{color:var(--stop);}
-.histo{margin-left:auto;color:var(--ink-dim);}
-.histo b{font-weight:600;color:var(--ink-mid);}
+.barre i.on{box-shadow:inset 0 0 0 3px var(--ink);}
+.barre .limite{position:absolute;top:0;bottom:0;width:3px;background:var(--stop);}
 /* la fiche */
 .fiche{padding:20px 22px 22px;display:grid;gap:16px;position:sticky;top:16px;}
 .fiche-t h2{font-size:24px;margin-top:8px;}
@@ -444,6 +446,6 @@ html.intro-active,html.intro-active body{overflow:hidden;}
   <button type="button" class="intro-passer">Passer</button>
 </div>
 
-<script src="espace.js?v=20261202-3"></script>
+<script src="espace.js?v=20261202-4"></script>
 </body>
 </html>
