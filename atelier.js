@@ -11,7 +11,6 @@
     'use strict';
 
     const API = window.location.origin + '/api';
-    const CODE_ADMIN = 'ADMIN';
     const REGLEMENTS = {
         cheque: 'Chèque', traite_30j: 'Traite à 30 jours', traite_45j: 'Traite à 45 jours',
         virement_immediat: 'Virement immédiat', virement_30j: 'Virement à 30 jours',
@@ -45,6 +44,9 @@
         histPeriode: '7',     // historique : '7', '30' (jours) ou 'tout'
         histRecherche: '',    // historique : filtre affaire / client
         reglages: { alerteJours: 7, alerteTemps: 70, alerteHeures: 50 },
+        accesClients: { acces: [], forfaits: {}, mois: '' },   // espace client (admin)
+        accesLien: null,      // dernier lien d'invitation / de mot de passe créé
+        accesForm: false,     // formulaire « Nouvel accès » ouvert
         vueAffaires: 'liste', // 'liste' ou 'planning'
         recherche: '',
         ongletGestion: 'postes',
@@ -86,6 +88,8 @@
         });
         const body = await r.json().catch(() => null);
         if (!r.ok) {
+            // session expirée ou fermée ailleurs : retour à l'écran de connexion
+            if (r.status === 401 && etat.moi && chemin !== '/connexion') sessionPerdue();
             const e = new Error((body && body.error) || ('Erreur serveur ' + r.status));
             e.status = r.status;
             throw e;
@@ -122,13 +126,15 @@
 
     /* ═══════════════ chargement des données ═══════════════ */
     async function chargerTout() {
-        const [tout, devisListe, entreprise, fourn, achatsBib] = await Promise.all([
+        const [tout, devisListe, entreprise, fourn, achatsBib, acces] = await Promise.all([
             api('/entries?_t=' + Date.now()),
             api('/devis?_t=' + Date.now()).catch(() => ({ devis: [] })),
             api('/entreprise?_t=' + Date.now()).catch(() => ({ entreprise: {} })),
             api('/fournisseurs?_t=' + Date.now()).catch(() => ({ fournisseurs: [] })),
-            api('/achats?_t=' + Date.now()).catch(() => ({ achats: [] }))
+            api('/achats?_t=' + Date.now()).catch(() => ({ achats: [] })),
+            estAdmin() ? api('/acces-clients?_t=' + Date.now()).catch(() => null) : null
         ]);
+        if (acces) etat.accesClients = acces;
         etat.entries = tout.entries || [];
         etat.clients = tout.clients || [];
         etat.affaires = tout.affaires || [];
@@ -278,15 +284,17 @@
             ? 'Entrez le code admin' : 'Entrez votre mot de passe';
     }));
 
+    // Les noms de la liste ; le mot de passe est vérifié par le serveur, qui
+    // ouvre une session (cookie). Rien de secret n'arrive dans le navigateur.
+    let codeParDefaut = false;
     async function preparerConnexion() {
+        let noms = [];
         try {
-            const d = await api('/users');
-            etat.users = d.users || [];
+            noms = (await api('/atelier/noms')).users || [];
         } catch (e) { /* hors ligne : la liste restera vide */ }
         const sel = $('#selUtilisateur');
         sel.innerHTML = '<option value="">Sélectionner votre nom</option>'
-            + etat.users.filter(u => u.name !== 'Admin')
-                .map(u => '<option value="' + attr(u.id) + '">' + esc(u.name) + '</option>').join('');
+            + noms.map(u => '<option value="' + attr(u.id) + '">' + esc(u.name) + '</option>').join('');
     }
 
     $('#formConnexion').addEventListener('submit', async e => {
@@ -294,31 +302,47 @@
         const code = $('#codeAcces').value;
         const err = $('#erreurConnexion');
         err.classList.remove('show');
-
-        if (typeConnexion === 'admin') {
-            if (code !== CODE_ADMIN) { err.textContent = 'Code admin incorrect'; err.classList.add('show'); return; }
-            etat.moi = { type: 'admin', name: 'Administrateur' };
-        } else {
-            const id = $('#selUtilisateur').value;
-            if (!id) { err.textContent = 'Sélectionnez votre nom'; err.classList.add('show'); return; }
-            const u = etat.users.find(x => x.id === id);
-            if (!u || u.password !== code) {
-                err.textContent = 'Mot de passe incorrect'; err.classList.add('show'); return;
-            }
-            // un compte promu admin a l'accès complet, sous son propre nom
-            etat.moi = { type: u.isAdmin ? 'admin' : 'user', name: u.name, userId: u.id };
+        const corps = { type: typeConnexion === 'admin' ? 'admin' : 'user', code: code };
+        if (corps.type === 'user') {
+            corps.userId = $('#selUtilisateur').value;
+            if (!corps.userId) { err.textContent = 'Sélectionnez votre nom'; err.classList.add('show'); return; }
         }
-        localStorage.setItem('atelier_utilisateur', JSON.stringify(etat.moi));
+        const bouton = $('#formConnexion button[type="submit"]');
+        bouton.disabled = true;
+        try {
+            const d = await api('/connexion', 'POST', corps);
+            // un compte promu admin a l'accès complet, sous son propre nom
+            etat.moi = d.moi;
+            codeParDefaut = !!d.codeParDefaut;
+        } catch (ex) {
+            err.textContent = ex.status ? ex.message : 'Serveur injoignable, réessayez';
+            err.classList.add('show');
+            return;
+        } finally {
+            bouton.disabled = false;
+        }
+        try { localStorage.setItem('atelier_utilisateur', JSON.stringify(etat.moi)); } catch (ex) { /* sans stockage */ }
         $('#codeAcces').value = '';
         await demarrerApp();
+        if (codeParDefaut) toast('Code admin par défaut : changez-le dans Gestion › Utilisateurs', true);
     });
 
-    $('#btnDeconnexion').addEventListener('click', () => {
+    function retourConnexion() {
         etat.moi = null;
-        localStorage.removeItem('atelier_utilisateur');
+        try { localStorage.removeItem('atelier_utilisateur'); } catch (e) { /* sans stockage */ }
         $('#ecranApp').classList.add('hidden');
         $('#fab').classList.add('hidden');
         $('#ecranConnexion').classList.remove('hidden');
+    }
+    function sessionPerdue() {
+        retourConnexion();
+        const err = $('#erreurConnexion');
+        err.textContent = 'Session expirée : reconnectez-vous';
+        err.classList.add('show');
+    }
+    $('#btnDeconnexion').addEventListener('click', async () => {
+        try { await api('/deconnexion', 'POST'); } catch (e) { /* hors ligne : la session expirera seule */ }
+        retourConnexion();
     });
 
     /* ═══════════════ navigation ═══════════════ */
@@ -2212,6 +2236,7 @@
         pos: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M5.6 18.4l2.1-2.1M16.3 7.7l2.1-2.1"/></svg>',
         bib: '<svg viewBox="0 0 24 24"><path d="M4 5h5v15H4zM10 5h5v15h-5zM16 6l3.5-1 3 14-3.5 1z"/></svg>',
         cal: '<svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4M12 14v3"/></svg>',
+        cle: '<svg viewBox="0 0 24 24"><circle cx="8" cy="15" r="4.5"/><path d="M11.2 11.8 20 3M16.5 6.5l3 3M14 9l2.5 2.5"/></svg>',
         chev: '<svg viewBox="0 0 24 24" class="gx-chev"><path d="m9 6 6 6-6 6"/></svg>',
         plus: '<svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>',
         dots: '<svg viewBox="0 0 24 24" class="gx-dots"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg>',
@@ -2239,7 +2264,8 @@
                   s: etat.clients.length + ' clients · ' + etat.clients.filter(c =>
                       etat.affaires.some(a => a.clientId === c.id && stadeDe(a) === 'en_cours')).length + ' actifs',
                   alerte: etat.clients.some(clientIncomplet) },
-                { k: 'utilisateurs', ico: SVG_G.usr, t: 'Utilisateurs', s: utilisateursAtelier().length + ' comptes atelier' }] },
+                { k: 'utilisateurs', ico: SVG_G.usr, t: 'Utilisateurs', s: utilisateursAtelier().length + ' comptes atelier' },
+                { k: 'acces', ico: SVG_G.cle, t: 'Accès clients', s: resumeAcces() }] },
             { groupe: 'Atelier', items: [
                 { k: 'postes', ico: SVG_G.pos, t: 'Postes & taux',
                   s: etat.postes.filter(p => !p.isMachine).length + ' main-d\x27œuvre · ' + etat.postes.filter(p => p.isMachine).length + ' machines' },
@@ -2821,8 +2847,13 @@
             + '<form class="gx-carte gx-user gx-user-ajout" id="formUser">'
             + '<b>' + SVG_G.plus + 'Ajouter un utilisateur</b>'
             + '<input type="text" id="ajUserNom" placeholder="Nom" aria-label="Nom" autocomplete="off">'
-            + '<input type="password" id="ajUserCode" placeholder="Mot de passe" aria-label="Mot de passe" autocomplete="new-password">'
-            + '<button type="submit" class="btn btn-arc btn-sm">Ajouter</button></form></div>';
+            + '<input type="password" id="ajUserCode" placeholder="Mot de passe (6 caractères min.)" aria-label="Mot de passe" autocomplete="new-password">'
+            + '<button type="submit" class="btn btn-arc btn-sm">Ajouter</button></form></div>'
+            // le code du bouton « Admin » de l'écran de connexion
+            + (estAdmin() ? '<form class="gx-carte gx-code-admin" id="formCodeAdmin"><div><b>Code admin</b>'
+                + '<span>' + (codeParDefaut ? 'Le code est encore celui d\x27origine, connu de tous : changez-le.' : 'Le code du bouton « Admin » de l\x27écran de connexion.') + '</span></div>'
+                + '<input type="password" id="codeAdminNouveau" placeholder="Nouveau code (6 caractères min.)" aria-label="Nouveau code admin" autocomplete="new-password">'
+                + '<button type="submit" class="btn btn-sm' + (codeParDefaut ? ' btn-arc' : '') + '">Changer</button></form>' : '');
     }
     function brancherUtilisateurs() {
         $$('#gestionContenu [data-umenu]').forEach(b => b.addEventListener('click', ev => {
@@ -2839,6 +2870,20 @@
             try {
                 await api('/users', 'POST', { name: nom, password: code });
                 await chargerTout(); rendreGestion(); toast(nom + ' ajouté');
+            } catch (err) { toast(err.message, true); }
+        });
+        const fCode = $('#formCodeAdmin');
+        if (fCode) fCode.addEventListener('submit', async ev => {
+            ev.preventDefault();
+            const code = $('#codeAdminNouveau').value.trim();
+            const compte = etat.users.find(u => u.name === 'Admin');
+            if (!code || !compte) return;
+            try {
+                await api('/users/' + compte.id, 'PUT', { password: code });
+                codeParDefaut = false;
+                $('#codeAdminNouveau').value = '';
+                rendreGestion();
+                toast('Code admin changé');
             } catch (err) { toast(err.message, true); }
         });
         $$('#gestionContenu [data-ren-user]').forEach(b => b.addEventListener('click', async () => {
@@ -2882,6 +2927,236 @@
                 await chargerTout(); rendreGestion(); toast('Utilisateur supprimé');
             } catch (err) { toast(err.message, true); }
         }));
+    }
+
+    /* ── Accès clients : l'espace client (somepre…/espace). Un accès par
+          interlocuteur ; le forfait mensuel se règle par client (le client peut
+          aussi l'ajuster depuis son espace). Le client voit l'encours du mois
+          et ses affaires en cours, jamais le détail du pointage. ── */
+    const ETATS_ACCES = { actif: ['ok', 'Actif'], invite: ['arc', 'Invité'], suspendu: ['neutre', 'Suspendu'] };
+    const adresseEspace = () => window.location.origin + '/espace';
+    const eurRond = v => Math.round(v || 0).toLocaleString('fr-FR') + ' €';
+    function resumeAcces() {
+        const A = etat.accesClients.acces || [];
+        if (!A.length) return 'Aucun client connecté';
+        const n = A.filter(a => a.etat === 'actif').length;
+        return A.length + ' accès · ' + n + (n > 1 ? ' actifs' : ' actif');
+    }
+    function moisAcces() {
+        const m = etat.accesClients.mois;
+        return m ? versDate(m).toLocaleDateString('fr-FR', { month: 'long' }) : 'ce mois-ci';
+    }
+    function jaugeForfait(f) {
+        const encours = f ? f.encours : 0;
+        if (!f || !f.montant) return '<div class="gx-fj vide"><span><b>' + eurRond(encours) + '</b> en ' + moisAcces() + ' · sans forfait</span></div>';
+        const p = encours / f.montant;
+        return '<div class="gx-fj' + (p > 1 ? ' depasse' : p >= 0.9 ? ' haut' : '') + '">'
+            + '<div class="gx-fj-barre"><i style="width:' + Math.min(100, p * 100).toFixed(1) + '%"></i></div>'
+            + '<span><b>' + eurRond(encours) + '</b> sur ' + eurRond(f.montant) + ' en ' + moisAcces() + ' · ' + Math.round(p * 100) + ' %</span></div>';
+    }
+    function lienPour(lien, nom) {
+        const url = adresseEspace() + '#lien=' + lien.jeton;
+        const jusqua = dateCourte(lien.expire);
+        return lien.type === 'invitation'
+            ? { titre: 'Lien d\x27invitation pour ' + nom, url: url,
+                aide: 'À envoyer par e-mail. Valable jusqu\x27au ' + jusqua + ', une seule fois : la personne y choisit son mot de passe et arrive dans son espace.' }
+            : { titre: 'Lien de nouveau mot de passe pour ' + nom, url: url,
+                aide: 'À envoyer par e-mail. Valable jusqu\x27au ' + jusqua + ', une seule fois. L\x27ancien mot de passe marche tant que le lien n\x27a pas servi.' };
+    }
+    async function copierTexte(texte, bouton) {
+        try {
+            await navigator.clipboard.writeText(texte);
+            const avant = bouton.textContent;
+            bouton.textContent = 'Copié';
+            setTimeout(() => { bouton.textContent = avant; }, 1600);
+        } catch (e) { toast('Copie impossible — sélectionnez le lien à la main', true); }
+    }
+    function ligneAcces(a) {
+        const [cl, lib] = ETATS_ACCES[a.etat] || ETATS_ACCES.invite;
+        const info = a.etat === 'actif'
+            ? (a.derniereConnexion ? 'Dernière connexion ' + depuisQuand(a.derniereConnexion) : 'Jamais connecté')
+            : a.etat === 'invite'
+                ? (a.lienExpire ? 'Invitation valable jusqu\x27au ' + dateCourte(a.lienExpire) : 'Invitation expirée : renvoyez un lien')
+                : 'Ne peut plus se connecter';
+        return '<div class="gx-acces-ligne"><span class="gx-avatar">' + esc(initiales(a.nom || a.email)) + '</span>'
+            + '<span class="gx-acces-qui"><b>' + esc(a.nom) + '</b><span>' + esc(a.email) + '</span></span>'
+            + '<span class="gx-acces-etat"><span class="gx-pastille ' + cl + '">' + lib + '</span><small>' + esc(info) + '</small></span>'
+            + '<div class="gx-menu-zone"><button type="button" class="gx-menu-btn" data-amenu aria-label="Actions pour ' + attr(a.nom) + '" aria-expanded="false">' + SVG_G.dots + '</button>'
+            + '<div class="gx-menu" hidden>'
+            + (a.etat !== 'suspendu' ? '<button type="button" data-alien="' + attr(a.id) + '">' + (a.motDePasse ? 'Lien de nouveau mot de passe' : 'Nouveau lien d\x27invitation') + '</button>' : '')
+            + '<button type="button" data-amail="' + attr(a.id) + '">Changer l\x27e-mail</button>'
+            + '<button type="button" data-asusp="' + attr(a.id) + '">' + (a.etat === 'suspendu' ? 'Réactiver l\x27accès' : 'Suspendre l\x27accès') + '</button>'
+            + '<button type="button" class="rouge" data-asuppr="' + attr(a.id) + '">Supprimer l\x27accès…</button></div></div>'
+            + '<div class="gx-confirm" data-aconfirm="' + attr(a.id) + '" hidden><span>Supprimer l\x27accès de ' + esc(a.nom)
+            + ' ? Cette personne ne pourra plus se connecter ; les affaires ne changent pas.</span><div><button type="button" class="btn btn-sm" data-aannule>Annuler</button>'
+            + '<button type="button" class="btn btn-sm btn-danger" data-aconfirme="' + attr(a.id) + '">Supprimer</button></div></div></div>';
+    }
+    function carteClientAcces(clientId, liste, f) {
+        const parClient = f && f.modifiePar && f.modifiePar !== 'Somépré';
+        const trace = f && f.montant && f.modifieLe
+            ? (parClient ? 'Ajusté par ' + f.modifiePar + ' (client) ' : 'Réglé par Somépré ') + depuisQuand(f.modifieLe) : '';
+        return '<div class="gx-carte gx-acces-client"><div class="gx-acces-tete">'
+            + '<div class="gx-acces-nom"><b class="gx-cnom">' + esc(liste[0].clientNom) + '</b>'
+            + '<span class="gx-forfait">Forfait <b>' + (f && f.montant ? eurRond(f.montant) + ' HT / mois' : 'aucun') + '</b>'
+            + '<button type="button" class="gx-lien-bouton" data-forfait="' + attr(clientId) + '">Modifier</button></span>'
+            + (trace ? '<small' + (parClient ? ' class="client"' : '') + '>' + esc(trace) + '</small>' : '') + '</div>'
+            + jaugeForfait(f) + '</div>'
+            + '<form class="gx-forfait-form" data-forfait-form="' + attr(clientId) + '" hidden>'
+            + '<label for="forfait_' + attr(clientId) + '">Forfait mensuel HT</label>'
+            + '<span class="gx-forfait-saisie"><input type="number" min="0" step="50" inputmode="decimal" id="forfait_' + attr(clientId) + '" value="'
+            + (f && f.montant ? f.montant : '') + '" placeholder="Aucun"><span>€</span></span>'
+            + '<button type="submit" class="btn btn-arc btn-sm">Enregistrer</button><button type="button" class="btn btn-sm" data-forfait-annule>Annuler</button></form>'
+            + liste.map(ligneAcces).join('') + '</div>';
+    }
+    function formulaireAcces() {
+        const clients = etat.clients.slice().sort((x, y) => String(x.name).localeCompare(String(y.name), 'fr'));
+        return '<form class="gx-carte gx-acces-form" id="formAcces"><h3>Nouvel accès</h3>'
+            + '<div class="gx-champ"><label for="acClient">Client</label><select id="acClient"><option value="">Choisir un client</option>'
+            + clients.map(c => '<option value="' + attr(c.id) + '">' + esc(c.name) + '</option>').join('') + '</select></div>'
+            + '<div class="gx-champ"><label for="acContact">Interlocuteur</label><select id="acContact" disabled><option value="">—</option></select></div>'
+            + '<div class="gx-champ"><label for="acNom">Nom</label><input type="text" id="acNom" autocomplete="off"></div>'
+            + '<div class="gx-champ"><label for="acEmail">E-mail de connexion</label><input type="email" id="acEmail" autocomplete="off"></div>'
+            + '<div class="gx-champ"><label for="acForfait">Forfait mensuel HT (€)</label><input type="number" id="acForfait" min="0" step="50" inputmode="decimal" placeholder="Aucun"></div>'
+            + '<div class="gx-acces-form-pied"><span>Un lien d\x27invitation est créé : la personne y choisit son mot de passe.</span>'
+            + '<button type="button" class="btn btn-sm" data-acces-annule>Annuler</button><button type="submit" class="btn btn-arc btn-sm">Créer l\x27accès</button></div></form>';
+    }
+    function panneauAccesClients() {
+        const A = etat.accesClients.acces || [], F = etat.accesClients.forfaits || {};
+        const parClient = {};
+        A.forEach(a => { (parClient[a.clientId] = parClient[a.clientId] || []).push(a); });
+        const lien = etat.accesLien;
+        return enteteGestion('Accès clients',
+            'Les clients qui suivent leurs affaires en ligne : l\x27encours de leur forfait et leurs affaires en cours, jamais le détail du pointage.',
+            '<button type="button" class="btn btn-arc btn-sm" id="btnNouvelAcces">' + SVG_G.plus + 'Nouvel accès</button>')
+            + '<div class="gx-carte gx-portail"><span>Adresse de l\x27espace client</span><code>' + esc(adresseEspace()) + '</code>'
+            + '<button type="button" class="btn btn-sm" data-copier="' + attr(adresseEspace()) + '">Copier</button></div>'
+            + (lien ? '<div class="gx-carte gx-lien-acces"><div class="gx-lien-acces-t"><b>' + esc(lien.titre) + '</b>'
+                + '<button type="button" class="gx-fermer" data-lien-ferme aria-label="Fermer">×</button></div>'
+                + '<div class="gx-portail"><code>' + esc(lien.url) + '</code><button type="button" class="btn btn-arc btn-sm" data-copier="' + attr(lien.url) + '">Copier le lien</button></div>'
+                + '<p>' + esc(lien.aide) + '</p></div>' : '')
+            + (etat.accesForm ? formulaireAcces() : '')
+            + (A.length
+                ? '<div class="gx-acces">' + Object.keys(parClient).map(cid => carteClientAcces(cid, parClient[cid], F[cid])).join('') + '</div>'
+                : '<div class="gx-carte gx-vide-bloc">Aucun client n\x27a encore d\x27accès. « Nouvel accès » crée le profil et donne un lien d\x27invitation à envoyer.</div>');
+    }
+    function brancherAccesClients() {
+        const recharger = async () => {
+            etat.accesClients = await api('/acces-clients?_t=' + Date.now());
+            rendreGestion();
+        };
+        const accesDe = id => (etat.accesClients.acces || []).find(a => a.id === id);
+        $('#btnNouvelAcces').addEventListener('click', () => {
+            etat.accesForm = !etat.accesForm;
+            rendreGestion();
+            if (etat.accesForm) $('#acClient').focus();
+        });
+        $$('#gestionContenu [data-copier]').forEach(b => b.addEventListener('click', () => copierTexte(b.dataset.copier, b)));
+        const ferme = $('#gestionContenu [data-lien-ferme]');
+        if (ferme) ferme.addEventListener('click', () => { etat.accesLien = null; rendreGestion(); });
+
+        const form = $('#formAcces');
+        if (form) {
+            const client = () => etat.clients.find(x => x.id === $('#acClient').value);
+            const remplirContact = () => {
+                const c = client(), ct = c && (c.contacts || [])[$('#acContact').value];
+                $('#acNom').value = ct ? ct.nom : '';
+                $('#acEmail').value = ct ? (ct.email || '') : '';
+            };
+            $('#acClient').addEventListener('change', () => {
+                const c = client(), contacts = (c && c.contacts) || [];
+                $('#acContact').innerHTML = contacts.length
+                    ? contacts.map((ct, i) => '<option value="' + i + '">' + esc(ct.nom) + (ct.fonction ? ' — ' + esc(ct.fonction) : '') + '</option>').join('')
+                        + '<option value="">Autre personne</option>'
+                    : '<option value="">Aucun interlocuteur enregistré</option>';
+                $('#acContact').disabled = !contacts.length;
+                remplirContact();
+                const fo = c && (etat.accesClients.forfaits || {})[c.id];
+                $('#acForfait').value = fo && fo.montant ? fo.montant : '';
+            });
+            $('#acContact').addEventListener('change', remplirContact);
+            form.querySelector('[data-acces-annule]').addEventListener('click', () => { etat.accesForm = false; rendreGestion(); });
+            form.addEventListener('submit', async ev => {
+                ev.preventDefault();
+                const clientId = $('#acClient').value, nom = $('#acNom').value.trim(), email = $('#acEmail').value.trim();
+                if (!clientId) { toast('Choisissez un client', true); return; }
+                if (!nom || !email) { toast('Nom et e-mail requis', true); return; }
+                const saisi = $('#acForfait').value.trim();
+                const forfait = saisi === '' ? null : (parseFloat(saisi.replace(',', '.')) || null);
+                const avant = ((etat.accesClients.forfaits || {})[clientId] || {}).montant || null;
+                const bouton = form.querySelector('button[type="submit"]');
+                bouton.disabled = true;
+                try {
+                    const d = await api('/acces-clients', 'POST', { clientId: clientId, nom: nom, email: email });
+                    if (forfait !== avant) await api('/clients/' + clientId + '/forfait', 'PUT', { montant: forfait });
+                    etat.accesForm = false;
+                    etat.accesLien = lienPour(d.lien, nom);
+                    await recharger();
+                    toast('Accès créé pour ' + nom);
+                } catch (err) { toast(err.message, true); bouton.disabled = false; }
+            });
+        }
+
+        $$('#gestionContenu [data-amenu]').forEach(b => b.addEventListener('click', ev => {
+            ev.stopPropagation();
+            const m = b.nextElementSibling, ouvrirMenu = m.hidden;
+            $$('#gestionContenu .gx-menu').forEach(x => { x.hidden = true; });
+            m.hidden = !ouvrirMenu; b.setAttribute('aria-expanded', String(ouvrirMenu));
+        }));
+        $$('#gestionContenu [data-alien]').forEach(b => b.addEventListener('click', async () => {
+            const a = accesDe(b.dataset.alien);
+            try {
+                const d = await api('/acces-clients/' + a.id + '/lien', 'POST');
+                etat.accesLien = lienPour(d.lien, a.nom);
+                await recharger();
+            } catch (err) { toast(err.message, true); }
+        }));
+        $$('#gestionContenu [data-amail]').forEach(b => b.addEventListener('click', async () => {
+            const a = accesDe(b.dataset.amail);
+            const email = prompt('Nouvel e-mail de connexion pour ' + a.nom + ' :', a.email);
+            if (!email || email.trim() === a.email) return;
+            try {
+                await api('/acces-clients/' + a.id, 'PUT', { email: email.trim() });
+                await recharger(); toast('E-mail modifié');
+            } catch (err) { toast(err.message, true); }
+        }));
+        $$('#gestionContenu [data-asusp]').forEach(b => b.addEventListener('click', async () => {
+            const a = accesDe(b.dataset.asusp), suspendre = a.etat !== 'suspendu';
+            try {
+                await api('/acces-clients/' + a.id, 'PUT', { suspendu: suspendre });
+                await recharger();
+                toast(suspendre ? 'Accès suspendu : ' + a.nom + ' est déconnecté' : 'Accès réactivé');
+            } catch (err) { toast(err.message, true); }
+        }));
+        $$('#gestionContenu [data-asuppr]').forEach(b => b.addEventListener('click', () => {
+            b.closest('.gx-menu').hidden = true;
+            $('#gestionContenu [data-aconfirm="' + b.dataset.asuppr + '"]').hidden = false;
+        }));
+        $$('#gestionContenu [data-aannule]').forEach(b => b.addEventListener('click', () => { b.closest('.gx-confirm').hidden = true; }));
+        $$('#gestionContenu [data-aconfirme]').forEach(b => b.addEventListener('click', async () => {
+            try {
+                await api('/acces-clients/' + b.dataset.aconfirme, 'DELETE');
+                await recharger(); toast('Accès supprimé');
+            } catch (err) { toast(err.message, true); }
+        }));
+
+        $$('#gestionContenu [data-forfait]').forEach(b => b.addEventListener('click', () => {
+            const f = $('#gestionContenu [data-forfait-form="' + b.dataset.forfait + '"]');
+            f.hidden = false;
+            f.querySelector('input').focus();
+        }));
+        $$('#gestionContenu [data-forfait-form]').forEach(f => {
+            f.querySelector('[data-forfait-annule]').addEventListener('click', () => { f.hidden = true; });
+            f.addEventListener('submit', async ev => {
+                ev.preventDefault();
+                const v = f.querySelector('input').value.trim();
+                const montant = v === '' ? null : parseFloat(v.replace(',', '.'));
+                try {
+                    await api('/clients/' + f.dataset.forfaitForm + '/forfait', 'PUT', { montant: montant });
+                    await recharger();
+                    toast(montant > 0 ? 'Forfait enregistré' : 'Forfait retiré');
+                } catch (err) { toast(err.message, true); }
+            });
+        });
     }
 
     /* ── Achats & fournisseurs : deux bibliothèques de libellés, avec leur usage ── */
@@ -2980,6 +3255,7 @@
         entreprise: [panneauEntreprise, brancherEntreprise],
         clients: [panneauClients, brancherClients],
         utilisateurs: [panneauUtilisateurs, brancherUtilisateurs],
+        acces: [panneauAccesClients, brancherAccesClients],
         postes: [panneauPostes, brancherPostes],
         biblio: [panneauBibliotheques, brancherBibliotheques]
     });
@@ -3064,14 +3340,24 @@
     }
 
     (async function init() {
-        await preparerConnexion();
-        try {
-            const sauve = localStorage.getItem('atelier_utilisateur');
-            if (sauve) {
-                etat.moi = JSON.parse(sauve);
-                await demarrerApp();
-                return;
-            }
-        } catch (e) { /* session illisible : retour à la connexion */ }
+        let sauve = null;
+        try { sauve = JSON.parse(localStorage.getItem('atelier_utilisateur') || 'null'); } catch (e) { /* illisible */ }
+        const [, session] = await Promise.all([
+            preparerConnexion(),
+            api('/moi').then(d => { codeParDefaut = !!d.codeParDefaut; return d.moi; }, err => err)
+        ]);
+        if (session && !(session instanceof Error)) {
+            etat.moi = session;
+            try { localStorage.setItem('atelier_utilisateur', JSON.stringify(etat.moi)); } catch (e) { /* sans stockage */ }
+            await demarrerApp();
+            if (codeParDefaut) toast('Code admin par défaut : changez-le dans Gestion › Utilisateurs', true);
+        } else if (session instanceof Error && !session.status && sauve) {
+            // serveur injoignable : on garde la personne connue (hors ligne, comme avant)
+            etat.moi = sauve;
+            await demarrerApp();
+        } else {
+            // pas de session (ou expirée) : écran de connexion
+            try { localStorage.removeItem('atelier_utilisateur'); } catch (e) { /* sans stockage */ }
+        }
     })();
 })();

@@ -10,7 +10,8 @@ function sansNull(obj) {
 
 // ===== Mappers ligne SQL -> objet API =====
 
-const userApi = r => ({ id: r.id, name: r.name, password: r.password, isAdmin: !!r.is_admin });
+// Jamais le mot de passe : il ne quitte pas le serveur (voir serveur/securite.js)
+const userApi = r => ({ id: r.id, name: r.name, isAdmin: !!r.is_admin });
 
 const posteApi = r => sansNull({
     id: r.id,

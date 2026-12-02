@@ -23,6 +23,9 @@ Le schéma est créé automatiquement au démarrage du serveur.
 
 ```
 ├── server.js                         # API REST (Express)
+├── serveur/
+│   ├── securite.js                   # Mots de passe chiffrés, sessions, limitation des essais
+│   └── espace.js                     # API de l'espace client et des accès clients
 ├── db/
 │   ├── schema.sql                    # Schéma PostgreSQL
 │   ├── index.js                      # Connexion, transactions
@@ -30,6 +33,7 @@ Le schéma est créé automatiquement au démarrage du serveur.
 ├── scripts/migrate-json-to-postgres.js   # Import de data.json
 ├── index.html + atelier.js           # Application principale
 ├── devis_app.html + devis-app.js     # Éditeur de devis
+├── espace.html + espace.js           # Espace client (/espace)
 ├── client.html                       # Page publique du devis (lien par token)
 └── data.json                         # Archive des données avant PostgreSQL
 ```
@@ -46,15 +50,35 @@ Le schéma est créé automatiquement au démarrage du serveur.
 | `devis`, `devis_lignes` | Un devis par affaire, lignes travail / machine / achat |
 | `fournisseurs`, `achats_biblio` | Libellés proposés dans le devis |
 | `entreprise` | Coordonnées imprimées sur les devis |
+| `acces_clients` | Comptes de l'espace client (un par interlocuteur) |
+| `sessions` | Sessions ouvertes, atelier ou espace client (empreinte du jeton) |
+
+Le forfait de maintenance mensuel d'un client est sur `clients.forfait_mensuel`.
 
 Supprimer une affaire supprime ses heures et son devis (clés étrangères en
 cascade).
 
 ## Authentification
 
-- **Admin** : code `ADMIN` par défaut
-- **Utilisateurs** : créés via l'interface ; ils ne peuvent supprimer que
-  leurs propres saisies
+Tout est vérifié par le serveur : le mot de passe n'est jamais envoyé au
+navigateur, la connexion ouvre une session (cookie HttpOnly) et toute l'API
+de l'atelier la demande. Les mots de passe sont enregistrés chiffrés (scrypt) ;
+ceux encore en clair d'avant sont chiffrés à la connexion suivante. Après 8
+essais ratés, la connexion est bloquée 15 minutes.
+
+- **Admin** : code `ADMIN` à l'installation, à changer dans Gestion ›
+  Utilisateurs (l'appli le rappelle tant qu'il n'est pas changé)
+- **Utilisateurs** : créés via l'interface ; sans droits admin, ils ne
+  modifient que leurs propres saisies (et peuvent créer une affaire depuis
+  le pointage)
+- **Espace client** (`/espace`) : un accès par interlocuteur, créé dans
+  Gestion › Accès clients avec un lien d'invitation (le client choisit son
+  mot de passe). Le client voit l'encours du mois de son forfait et ses
+  affaires en cours, jamais le détail du pointage ; il peut changer son mot
+  de passe et ajuster son forfait.
+
+Les anciennes interfaces `v1.html`, `v2.html` et `devis_v1.html` comparaient
+le mot de passe dans le navigateur : elles ne peuvent plus se connecter.
 
 ## Déploiement
 

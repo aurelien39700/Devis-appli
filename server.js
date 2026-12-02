@@ -4,11 +4,17 @@
 const express = require('express');
 const cors = require('cors');
 const crypto = require('crypto');
+const path = require('path');
 const db = require('./db');
 const repo = require('./db/repo');
+const securite = require('./serveur/securite');
 
 const app = express();
 const PORT = process.env.PORT || 10000;
+
+// Derrière le proxy HTTPS de Render : vraie adresse du visiteur (limitation
+// des essais) et cookies marqués Secure.
+app.set('trust proxy', 1);
 
 // Middleware
 app.use(cors());
@@ -16,13 +22,22 @@ app.use(express.json({ limit: '2mb' }));
 // Les fichiers du serveur ne sont jamais servis (data.json contient les
 // mots de passe, les sauvegardes aussi) : seules les pages et leurs ressources.
 app.use((req, res, next) => {
-    if (/^\/(data[^/]*\.json|[^/]*backup[^/]*|package(-lock)?\.json|server\.js|render\.yaml|db\/|scripts\/|node_modules\/)/i
-        .test(decodeURIComponent(req.path))) {
+    let chemin;
+    try { chemin = decodeURIComponent(req.path); } catch (e) { return res.status(400).end(); }
+    if (/^\/(data[^/]*\.json|[^/]*backup[^/]*|package(-lock)?\.json|server\.js|render\.yaml|db\/|serveur\/|scripts\/|node_modules\/|\.)/i
+        .test(chemin)) {
         return res.status(404).end();
     }
     next();
 });
 app.use(express.static(__dirname, { index: 'index.html' }));
+// L'espace client : l'adresse à donner aux clients
+app.get('/espace', (req, res) => res.sendFile(path.join(__dirname, 'espace.html')));
+
+// Toute l'API de l'atelier exige une session (sauf connexion, page devis
+// publique et espace client, qui a la sienne) ; les modifications sont
+// réservées aux admins, hors pointage.
+app.use('/api', securite.exigerAtelier());
 
 // Les ids sont numériques : tout autre id désigne une ressource absente
 // (évite une erreur 500 de conversion côté PostgreSQL).
@@ -60,20 +75,34 @@ app.get('/api/entries', route('Erreur de lecture', async (req, res) => {
     res.json({ entries, clients, affaires, postes, users, achats, fournisseurs, achatsReels, reglages });
 }));
 
+// Un compte sans droits admin ne touche qu'à ses propres saisies.
+async function saisieAutorisee(req, id) {
+    if (req.moi.admin) return true;
+    const { rows } = await db.query(
+        `SELECT 1 FROM entries WHERE id = $1
+           AND (user_id = $2 OR (user_id IS NULL AND lower(entered_by) = lower($3)))`,
+        [id, req.moi.userId, req.moi.name]);
+    return !!rows[0];
+}
+const PAS_A_VOUS = { error: 'Vous ne pouvez modifier que vos propres saisies' };
+
 // POST - Créer une nouvelle entrée
 app.post('/api/entries', route('Erreur de création', async (req, res) => {
     const b = req.body;
-    const userId = await repo.userIdParNom(db.pool, b.enteredBy);
+    // un compte sans droits admin pointe toujours à son propre nom
+    const nom = req.moi.admin ? String(b.enteredBy || '') : req.moi.name;
+    const userId = req.moi.admin ? await repo.userIdParNom(db.pool, nom) : req.moi.userId;
     const { rows } = await db.query(
         `INSERT INTO entries (affaire_id, poste_id, user_id, entered_by, hours)
          VALUES ($1,$2,$3,$4,$5) RETURNING id`,
-        [b.affaireId, b.posteId || null, userId, String(b.enteredBy || ''), num(b.hours) || 0]);
+        [b.affaireId, b.posteId || null, userId, nom, num(b.hours) || 0]);
     res.json(await repo.getEntry(rows[0].id));
 }));
 
 // PUT - Mettre à jour une entrée
 app.put('/api/entries/:id', route('Erreur de mise à jour', async (req, res) => {
     const b = req.body;
+    if (!(await saisieAutorisee(req, req.params.id))) return res.status(403).json(PAS_A_VOUS);
     const sets = [];
     const vals = [];
     const set = (col, v) => { vals.push(v); sets.push(`${col} = $${vals.length}`); };
@@ -81,7 +110,7 @@ app.put('/api/entries/:id', route('Erreur de mise à jour', async (req, res) => 
     if (b.posteId !== undefined) set('poste_id', b.posteId || null);
     if (b.hours !== undefined) set('hours', num(b.hours) || 0);
     if (b.date !== undefined) set('date', b.date);
-    if (b.enteredBy !== undefined) {
+    if (b.enteredBy !== undefined && req.moi.admin) {
         set('entered_by', String(b.enteredBy || ''));
         set('user_id', await repo.userIdParNom(db.pool, b.enteredBy));
     }
@@ -96,6 +125,7 @@ app.put('/api/entries/:id', route('Erreur de mise à jour', async (req, res) => 
 
 // DELETE - Supprimer une entrée
 app.delete('/api/entries/:id', route('Erreur de suppression', async (req, res) => {
+    if (!(await saisieAutorisee(req, req.params.id))) return res.status(403).json(PAS_A_VOUS);
     const { rowCount } = await db.query('DELETE FROM entries WHERE id = $1', [req.params.id]);
     if (!rowCount) return res.status(404).json({ error: 'Entrée non trouvée' });
     res.json({ success: true });
@@ -685,16 +715,90 @@ app.post('/api/public/devis/:token/repondre', route('Erreur d\'enregistrement', 
     res.status(resultat.code).json(resultat.body);
 }));
 
+// ===== Espace client et Gestion › Accès clients (serveur/espace.js) =====
+require('./serveur/espace')(app, { route, montantsClient, calculerSynthese });
+
+// ===== Connexion à l'atelier (vérifiée ici, jamais dans le navigateur) =====
+
+// Les noms proposés sur l'écran de connexion (aucun mot de passe)
+app.get('/api/atelier/noms', route('Erreur de lecture', async (req, res) => {
+    const { rows } = await db.query(`SELECT id, name FROM users WHERE name <> 'Admin' ORDER BY id`);
+    res.json({ users: rows.map(r => ({ id: r.id, name: r.name })) });
+}));
+
+const CODE_ADMIN_DEFAUT = 'ADMIN';
+const MDP_ATELIER_MIN = 6;
+const pourFront = m => ({ type: m.type, name: m.name, userId: m.userId, compteAdmin: m.compteAdmin || undefined });
+
+app.post('/api/connexion', route('Erreur de connexion', async (req, res) => {
+    const admin = req.body.type === 'admin';
+    const code = String(req.body.code || '');
+    const compte = admin ? 'Admin' : String(req.body.userId || '');
+    const attente = securite.bloque(req, compte);
+    if (attente) return res.status(429).json({ error: securite.messageBlocage(attente) });
+
+    const { rows } = admin
+        ? await db.query(`SELECT * FROM users WHERE name = 'Admin' ORDER BY id LIMIT 1`)
+        : /^\d{1,18}$/.test(compte)
+            ? await db.query(`SELECT * FROM users WHERE id = $1 AND name <> 'Admin'`, [compte])
+            : { rows: [] };
+    const u = rows[0];
+    if (!(await securite.verifier(code, u && u.password))) {
+        securite.echec(req, compte);
+        return res.status(401).json({ error: admin ? 'Code admin incorrect' : 'Mot de passe incorrect' });
+    }
+    securite.reussite(req, compte);
+    // mot de passe encore enregistré en clair (avant cette version) : chiffré maintenant
+    if (securite.aChiffrer(u.password)) {
+        await db.query('UPDATE users SET password = $2 WHERE id = $1', [u.id, await securite.chiffrer(code)]);
+    }
+    await securite.ouvrirSession(req, res, 'atelier', u.id);
+    const moi = securite.identiteAtelier(u);
+    res.json({ moi: pourFront(moi), codeParDefaut: moi.admin ? (admin ? code === CODE_ADMIN_DEFAUT : await codeAdminParDefaut()) : false });
+}));
+
+app.post('/api/deconnexion', route('Erreur de déconnexion', async (req, res) => {
+    await securite.fermerSession(req, res, 'atelier');
+    res.json({ success: true });
+}));
+
+// Qui est connecté (au rechargement de la page). Pour un admin, on signale
+// tant que le code Admin est encore celui d'origine (connu de tous).
+async function codeAdminParDefaut() {
+    const { rows } = await db.query(`SELECT password FROM users WHERE name = 'Admin' ORDER BY id LIMIT 1`);
+    return !!rows[0] && securite.verifier(CODE_ADMIN_DEFAUT, rows[0].password);
+}
+app.get('/api/moi', route('Erreur de lecture', async (req, res) => {
+    const s = await securite.lireSession(req, res, 'atelier');
+    if (!s) return res.status(401).json({ error: 'Connexion requise' });
+    const moi = securite.identiteAtelier(s);
+    res.json({ moi: pourFront(moi), codeParDefaut: moi.admin ? await codeAdminParDefaut() : false });
+}));
+
 // ===== Routes pour les Utilisateurs =====
+// (le mot de passe n'est jamais renvoyé ; il est enregistré chiffré)
+
+function mdpAtelier(v) {
+    const mdp = String(v || '');
+    if (mdp.length < MDP_ATELIER_MIN) {
+        const e = new Error('Le mot de passe doit faire au moins ' + MDP_ATELIER_MIN + ' caractères');
+        e.status = 400;
+        throw e;
+    }
+    return securite.chiffrer(mdp);
+}
 
 app.get('/api/users', route('Erreur de lecture', async (req, res) => {
     res.json({ users: await repo.listUsers() });
 }));
 
 app.post('/api/users', route('Erreur de création', async (req, res) => {
+    let empreinteMdp;
+    try { empreinteMdp = await mdpAtelier(req.body.password); } catch (e) { return res.status(400).json({ error: e.message }); }
+    const nom = String(req.body.name || '').trim();
+    if (!nom || nom.toLowerCase() === 'admin') return res.status(400).json({ error: 'Nom invalide' });
     const { rows } = await db.query(
-        'INSERT INTO users (name, password) VALUES ($1,$2) RETURNING *',
-        [req.body.name, String(req.body.password || '')]);
+        'INSERT INTO users (name, password) VALUES ($1,$2) RETURNING *', [nom, empreinteMdp]);
     // les saisies déjà faites sous ce nom sont rattachées au nouveau compte
     await db.query('UPDATE entries SET user_id = $1 WHERE user_id IS NULL AND lower(entered_by) = lower($2)',
         [rows[0].id, rows[0].name]);
@@ -702,14 +806,30 @@ app.post('/api/users', route('Erreur de création', async (req, res) => {
 }));
 
 app.put('/api/users/:id', route('Erreur de mise à jour', async (req, res) => {
+    const b = req.body;
+    const { rows: avant } = await db.query('SELECT name FROM users WHERE id = $1', [req.params.id]);
+    if (!avant[0]) return res.status(404).json({ error: 'Utilisateur non trouvé' });
+    const compteAdmin = avant[0].name === 'Admin';
+    // le compte Admin garde son nom (c'est lui qui porte le code admin)
+    if (b.name !== undefined && (compteAdmin || !String(b.name).trim() || String(b.name).trim().toLowerCase() === 'admin')) {
+        return res.status(400).json({ error: compteAdmin ? 'Le compte Admin ne se renomme pas' : 'Nom invalide' });
+    }
+    let empreinteMdp = null;
+    if (b.password !== undefined) {
+        try { empreinteMdp = await mdpAtelier(b.password); } catch (e) { return res.status(400).json({ error: e.message }); }
+    }
     const { rows } = await db.query(
         `UPDATE users SET name = COALESCE($2, name), password = COALESCE($3, password),
                           is_admin = COALESCE($4, is_admin)
          WHERE id = $1 RETURNING *`,
-        [req.params.id, req.body.name === undefined ? null : req.body.name,
-         req.body.password === undefined ? null : String(req.body.password),
-         req.body.isAdmin === undefined ? null : !!req.body.isAdmin]);
-    if (!rows[0]) return res.status(404).json({ error: 'Utilisateur non trouvé' });
+        [req.params.id, b.name === undefined ? null : String(b.name).trim(), empreinteMdp,
+         b.isAdmin === undefined || compteAdmin ? null : !!b.isAdmin]);
+    // nouveau mot de passe : les autres appareils de ce compte sont déconnectés
+    if (empreinteMdp) {
+        const courante = await securite.lireSession(req, res, 'atelier');
+        await db.query('DELETE FROM sessions WHERE user_id = $1 AND empreinte <> $2',
+            [req.params.id, courante ? courante.empreinte : '']);
+    }
     res.json(repo.userApi(rows[0]));
 }));
 
@@ -743,8 +863,9 @@ async function startServer() {
 
     // Le compte Admin doit toujours exister
     const { rowCount } = await db.query(
-        `INSERT INTO users (name, password) SELECT 'Admin', 'ADMIN'
-         WHERE NOT EXISTS (SELECT 1 FROM users WHERE name = 'Admin')`);
+        `INSERT INTO users (name, password) SELECT 'Admin', $1
+         WHERE NOT EXISTS (SELECT 1 FROM users WHERE name = 'Admin')`,
+        [await securite.chiffrer(CODE_ADMIN_DEFAUT)]);
     if (rowCount) console.log('⚠️ Compte Admin absent : recréé avec le code par défaut');
 
     app.listen(PORT, () => {
