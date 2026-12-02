@@ -201,3 +201,23 @@ CREATE TABLE IF NOT EXISTS sessions (
 CREATE INDEX IF NOT EXISTS sessions_expire_idx ON sessions(expire_le);
 CREATE INDEX IF NOT EXISTS sessions_user_idx ON sessions(user_id);
 CREATE INDEX IF NOT EXISTS sessions_acces_idx ON sessions(acces_id);
+
+-- Fin d'une affaire (passage en « terminée ») : les affaires terminées dans le
+-- mois remplissent la jauge du forfait de l'espace client. Posée par la base
+-- elle-même, quel que soit le chemin qui change le statut.
+ALTER TABLE affaires ADD COLUMN IF NOT EXISTS terminee_le TIMESTAMPTZ;
+-- Date de livraison indiquée par le client depuis son espace (Somépré peut la changer)
+ALTER TABLE affaires ADD COLUMN IF NOT EXISTS livraison_par_client BOOLEAN NOT NULL DEFAULT FALSE;
+
+CREATE OR REPLACE FUNCTION affaires_date_fin() RETURNS trigger AS $$
+BEGIN
+    IF NEW.statut = 'terminee' AND (TG_OP = 'INSERT' OR OLD.statut IS DISTINCT FROM 'terminee') THEN
+        NEW.terminee_le := now();
+    ELSIF NEW.statut IN ('brouillon', 'envoye', 'en_cours') THEN
+        NEW.terminee_le := NULL;
+    END IF;
+    RETURN NEW;
+END $$ LANGUAGE plpgsql;
+DROP TRIGGER IF EXISTS affaires_date_fin ON affaires;
+CREATE TRIGGER affaires_date_fin BEFORE INSERT OR UPDATE OF statut ON affaires
+    FOR EACH ROW EXECUTE FUNCTION affaires_date_fin();

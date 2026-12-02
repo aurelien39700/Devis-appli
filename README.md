@@ -73,9 +73,11 @@ essais ratés, la connexion est bloquée 15 minutes.
   le pointage)
 - **Espace client** (`/espace`) : un accès par interlocuteur, créé dans
   Gestion › Accès clients avec un lien d'invitation (le client choisit son
-  mot de passe). Le client voit l'encours du mois de son forfait et ses
-  affaires en cours, jamais le détail du pointage ; il peut changer son mot
-  de passe et ajuster son forfait.
+  mot de passe). Le client voit ses affaires en cours sans prix, avec la
+  livraison estimée (sans date, il peut en indiquer une), et les affaires
+  terminées du mois avec leur montant HT, qui remplissent la jauge de son
+  forfait. Jamais le détail du pointage. Il peut changer son mot de passe
+  et ajuster son forfait.
 
 Les anciennes interfaces `v1.html`, `v2.html` et `devis_v1.html` comparaient
 le mot de passe dans le navigateur : elles ne peuvent plus se connecter.

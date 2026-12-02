@@ -1,14 +1,14 @@
-// Espace client : un client suit ses affaires et l'encours de son forfait de
+// Espace client : un client suit ses affaires et la jauge de son forfait de
 // maintenance, sans jamais voir le détail du pointage (heures, postes,
 // personnes). Plus, côté atelier (admin), la gestion de ces accès.
 //
-// Encours du mois = la main-d'œuvre pointée ce mois-ci (heure de Paris) sur
-// ses affaires en régie (la maintenance), valorisée par le même calcul que la
-// synthèse de la fiche affaire (calculerSynthese) : heures x taux (celui du
-// devis pour un poste chiffré, sinon celui du poste) x coefficient. Comme
-// dans l'atelier, une affaire est en régie sans devis ou avec un devis vide
-// (aucune heure budgétée, aucun achat). Les achats réels n'ont pas de date :
-// ils n'entrent pas dans le mois.
+// - Affaires en cours : sans prix, avec la date de livraison estimée. Sans
+//   date, le client peut en indiquer une (elle devient la date de livraison
+//   de l'affaire, marquée « indiquée par le client »).
+// - Affaires terminées ce mois-ci (heure de Paris) : avec leur montant HT ;
+//   leur somme remplit la jauge du forfait. Montant = le devis s'il est
+//   chiffré, sinon le prix de vente réel (heures x taux x coefficient +
+//   achats), par le même calcul que la fiche affaire (calculerSynthese).
 const db = require('../db');
 const repo = require('../db/repo');
 const securite = require('./securite');
@@ -21,6 +21,7 @@ const MAX_FORFAIT = 10000000;
 
 const emailValide = e => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e) && e.length <= 200;
 const arrondi = v => Math.round((parseFloat(v) || 0) * 100) / 100;
+const dateIso = v => /^\d{4}-\d{2}-\d{2}$/.test(String(v || '')) && !isNaN(new Date(v + 'T12:00:00'));
 
 // Début du mois en cours (heure de Paris), au format AAAA-MM-01
 async function debutDuMois() {
@@ -29,50 +30,53 @@ async function debutDuMois() {
     return rows[0].d;
 }
 
-// Les affaires visibles des clients donnés, avec la valeur du mois en cours.
-// Jamais les saisies elles-mêmes : seulement un montant par affaire.
-async function affairesDesClients(clientIds, calculerSynthese) {
-    const affaires = await repo.listAffaires(
-        `WHERE client_id = ANY($1) AND statut NOT IN ('brouillon', 'archivee')`, [clientIds]);
-    if (!affaires.length) return [];
-    const ids = affaires.map(a => a.id);
-    const [devis, entries, postes] = await Promise.all([
+// Affaires terminées ce mois-ci par client, avec leur montant HT.
+// Date de fin : celle enregistrée au passage en « terminée » ; pour les
+// affaires terminées avant cette version, la date de la dernière saisie.
+async function termineesDuMois(clientIds, calculerSynthese) {
+    const { rows } = await db.query(
+        `SELECT a.id, to_char(fin AT TIME ZONE '${FUSEAU}', 'YYYY-MM-DD') AS fin
+         FROM (SELECT a.id, a.client_id,
+                      COALESCE(a.terminee_le, (SELECT max(e.date) FROM entries e WHERE e.affaire_id = a.id)) AS fin
+               FROM affaires a
+               WHERE a.client_id = ANY($1) AND a.statut IN ('terminee', 'archivee')) a
+         WHERE (fin AT TIME ZONE '${FUSEAU}') >= date_trunc('month', now() AT TIME ZONE '${FUSEAU}')`, [clientIds]);
+    if (!rows.length) return [];
+    const ids = rows.map(r => r.id);
+    const [affaires, devis, entries, postes, achats] = await Promise.all([
+        repo.listAffaires('WHERE id = ANY($1)', [ids]),
         repo.listDevis('WHERE d.affaire_id = ANY($1)', [ids]),
-        repo.listEntries(`WHERE e.affaire_id = ANY($1)
-            AND (e.date AT TIME ZONE '${FUSEAU}') >= date_trunc('month', now() AT TIME ZONE '${FUSEAU}')`, [ids]),
-        repo.listPostes()
+        repo.listEntries('WHERE e.affaire_id = ANY($1)', [ids]),
+        repo.listPostes(),
+        Promise.all(ids.map(id => repo.listAchatsAffaire(id)))
     ]);
     return affaires.map(a => {
         const d = devis.find(x => x.affaireId === a.id) || null;
-        const s = calculerSynthese({ affaires: [a], devis: d ? [d] : [], postes, achatsReels: [],
-            entries: entries.filter(e => e.affaireId === a.id) }, a.id);
-        const devisVide = !d || (s.totaux.budgetHeures === 0 && s.totaux.budgetAchats === 0);
+        const s = calculerSynthese({ affaires: [a], devis: d ? [d] : [], postes,
+            achatsReels: achats[ids.indexOf(a.id)], entries: entries.filter(e => e.affaireId === a.id) }, a.id);
+        const chiffre = d && (s.totaux.budgetHeures > 0 || s.totaux.budgetAchats > 0);
         return {
-            id: a.id, clientId: a.clientId, nom: a.name, description: a.description || '',
-            statut: a.statut, livraison: a.dateLivraison || null, devis: d,
-            // un devis envoyé attend la réponse du client, même vide
-            surDevis: a.statut === 'envoye' ? !!d : !devisVide,
-            montantMois: arrondi(s.totaux.reelMontant * s.coeffMarge)
+            clientId: a.clientId, ref: a.name, description: a.description || '',
+            fin: rows.find(r => r.id === a.id).fin,
+            montant: arrondi(chiffre ? s.totaux.prixDevis : s.totaux.prixReel)
         };
-    }).sort((x, y) => String(x.livraison || '9999').localeCompare(String(y.livraison || '9999')) || Number(x.id) - Number(y.id));
+    }).sort((x, y) => String(y.fin).localeCompare(String(x.fin)));
 }
+const somme = liste => arrondi(liste.reduce((t, a) => t + a.montant, 0));
 
-// Maintenance du mois : les affaires en régie en cours, et celles pointées
-// ce mois-ci (même terminées) ; leur somme fait l'encours de la jauge.
-const deMaintenance = a => !a.surDevis && (a.statut === 'en_cours' || a.montantMois > 0);
-const encoursDe = affaires => arrondi(affaires.filter(deMaintenance).reduce((s, a) => s + a.montantMois, 0));
-
-async function donneesEspace(session, { montantsClient, calculerSynthese }) {
-    const [{ rows: [client] }, affaires, debut] = await Promise.all([
+async function donneesEspace(session, { calculerSynthese }) {
+    const [{ rows: [client] }, enCours, terminees, debut] = await Promise.all([
         db.query('SELECT name, forfait_mensuel, forfait_modifie_le, forfait_modifie_par FROM clients WHERE id = $1',
             [session.client_id]),
-        affairesDesClients([session.client_id], calculerSynthese),
+        db.query(
+            `SELECT a.id, a.name, a.description, a.statut, a.date_livraison, a.livraison_par_client,
+                    dv.token, dv.delai, dv.reponse_action
+             FROM affaires a LEFT JOIN devis dv ON dv.affaire_id = a.id
+             WHERE a.client_id = $1 AND a.statut IN ('en_cours', 'envoye')
+             ORDER BY a.statut = 'envoye', a.date_livraison NULLS LAST, a.id`, [session.client_id]),
+        termineesDuMois([session.client_id], calculerSynthese),
         debutDuMois()
     ]);
-    const ordre = { en_cours: 0, envoye: 1, terminee: 2 };
-    const tri = (x, y) => ordre[x.statut] - ordre[y.statut];
-    const maintenance = affaires.filter(deMaintenance).sort(tri);
-    const surDevis = affaires.filter(a => a.surDevis && (a.statut === 'envoye' || a.statut === 'en_cours')).sort(tri);
     return {
         client: { nom: client ? client.name : '' },
         moi: { nom: session.nom, email: session.email },
@@ -82,18 +86,17 @@ async function donneesEspace(session, { montantsClient, calculerSynthese }) {
             modifieLe: client.forfait_modifie_le,
             modifiePar: client.forfait_modifie_par || ''
         } : null,
-        encours: encoursDe(affaires),
-        maintenance: maintenance.map(a => ({
-            ref: a.nom, description: a.description, statut: a.statut, livraison: a.livraison, montant: a.montantMois
+        encours: somme(terminees),
+        // en cours : jamais de prix
+        enCours: enCours.rows.map(a => ({
+            id: a.id, ref: a.name, description: a.description || '', statut: a.statut,
+            livraison: a.date_livraison || null, livraisonClient: !!a.livraison_par_client,
+            delai: a.delai || '',
+            reponse: a.reponse_action || null,
+            // la page devis existante (accepter / refuser), en attente de réponse
+            lien: a.statut === 'envoye' && a.token ? '/client.html?t=' + encodeURIComponent(a.token) : null
         })),
-        devis: surDevis.map(a => ({
-            ref: a.nom, description: a.description, statut: a.statut, livraison: a.livraison,
-            delai: a.devis.delai || '',
-            montant: arrondi(montantsClient(a.devis).totalHT),
-            reponse: a.devis.reponseClient ? a.devis.reponseClient.action : null,
-            // la page devis existante (accepter / refuser), seulement en attente de réponse
-            lien: a.statut === 'envoye' && a.devis.token ? '/client.html?t=' + encodeURIComponent(a.devis.token) : null
-        }))
+        terminees: terminees.map(a => ({ ref: a.ref, description: a.description, fin: a.fin, montant: a.montant }))
     };
 }
 
@@ -189,6 +192,21 @@ module.exports = function brancherEspace(app, { route, montantsClient, calculerS
     }));
 
     // Le client ajuste lui-même son forfait mensuel (tracé, visible dans Gestion)
+    // Une affaire en cours sans date de livraison : le client indique la sienne
+    // (seulement la sienne, en cours, sans date ; Somépré peut la changer ensuite)
+    app.put('/api/espace/livraison', exigerClient(async (req, res) => {
+        const date = String(req.body.date || '');
+        if (!dateIso(date)) return res.status(400).json({ error: 'Date invalide' });
+        const { rows: [auj] } = await db.query(`SELECT to_char(now() AT TIME ZONE '${FUSEAU}', 'YYYY-MM-DD') AS d`);
+        if (date < auj.d) return res.status(400).json({ error: 'Choisissez une date à venir' });
+        const { rowCount } = await db.query(
+            `UPDATE affaires SET date_livraison = $3, livraison_par_client = TRUE
+             WHERE id = $1 AND client_id = $2 AND statut = 'en_cours' AND date_livraison IS NULL`,
+            [String(req.body.affaireId || ''), req.client.client_id, date]);
+        if (!rowCount) return res.status(409).json({ error: 'Cette affaire a déjà une date de livraison' });
+        res.json(await donneesEspace(req.client, calculs));
+    }));
+
     app.put('/api/espace/forfait', exigerClient(async (req, res) => {
         const montant = arrondi(req.body.montant);
         if (!(montant > 0) || montant > MAX_FORFAIT) return res.status(400).json({ error: 'Indiquez un montant valide.' });
@@ -226,8 +244,8 @@ module.exports = function brancherEspace(app, { route, montantsClient, calculerS
     app.get('/api/acces-clients', route('Erreur de lecture', async (req, res) => {
         const acces = await listeAcces();
         const ids = Array.from(new Set(acces.map(a => a.clientId)));
-        const [affaires, { rows: clients }, debut] = await Promise.all([
-            ids.length ? affairesDesClients(ids, calculerSynthese) : [],
+        const [terminees, { rows: clients }, debut] = await Promise.all([
+            ids.length ? termineesDuMois(ids, calculerSynthese) : [],
             db.query('SELECT id, forfait_mensuel, forfait_modifie_le, forfait_modifie_par FROM clients WHERE id = ANY($1)', [ids]),
             debutDuMois()
         ]);
@@ -236,7 +254,7 @@ module.exports = function brancherEspace(app, { route, montantsClient, calculerS
             forfaits[c.id] = {
                 montant: c.forfait_mensuel > 0 ? arrondi(c.forfait_mensuel) : null,
                 modifieLe: c.forfait_modifie_le, modifiePar: c.forfait_modifie_par || '',
-                encours: encoursDe(affaires.filter(a => a.clientId === c.id))
+                encours: somme(terminees.filter(a => a.clientId === c.id))
             };
         });
         res.json({ acces, forfaits, mois: debut });

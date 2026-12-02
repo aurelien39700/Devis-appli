@@ -42,7 +42,8 @@
     function eur(v) {
         const c = Math.round((parseFloat(v) || 0) * 100);
         const opts = c % 100 === 0 ? {} : { minimumFractionDigits: 2, maximumFractionDigits: 2 };
-        return (c / 100).toLocaleString('fr-FR', opts) + ' €';
+        // espace insécable classique : l'espace fine n'existe pas dans toutes les polices
+        return (c / 100).toLocaleString('fr-FR', opts).replace(/ /g, ' ') + ' €';
     }
     const versDate = iso => { const p = String(iso).slice(0, 10).split('-'); return new Date(+p[0], p[1] - 1, +p[2], 12); };
     const dateFr = iso => versDate(iso).toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit', year: 'numeric' });
@@ -72,14 +73,28 @@
         const s = STATUT[x.statut] || ['p-fini', x.statut];
         return '<span class="pill ' + s[0] + '">' + s[1] + '</span>';
     }
+    // En cours : livraison estimée, jamais de prix. Sans date, le client indique la sienne.
+    const aujourdhuiIso = () => {
+        const d = new Date();
+        return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+    };
     function livraisonHTML(x) {
         if (x.statut === 'envoye') return x.delai ? 'Délai ' + esc(x.delai) : '—';
-        if (x.statut === 'en_cours' && x.livraison) return '<span class="m">Prévue le </span>' + dateFr(x.livraison);
-        return '—';
+        if (x.livraison) {
+            return '<span class="m">Livraison estimée </span>' + dateFr(x.livraison)
+                + (x.livraisonClient ? '<small class="votre">votre date</small>' : '');
+        }
+        return '<button type="button" class="lien-date" data-date="' + esc(x.id) + '">Indiquer une date</button>'
+            + '<form class="saisie-date" data-date-form="' + esc(x.id) + '" hidden>'
+            + '<input class="in" type="date" min="' + aujourdhuiIso() + '" aria-label="Date de livraison souhaitée pour ' + esc(x.ref) + '">'
+            + '<button type="submit" class="btn btn-arc btn-sm">OK</button></form>';
     }
-    const ligne = x => '<tr><td><span class="ref">' + esc(x.ref) + '</span>'
-        + (x.description ? '<span class="desc">' + esc(x.description) + '</span>' : '') + '</td>'
-        + '<td>' + statutHTML(x) + '</td><td class="liv">' + livraisonHTML(x) + '</td>'
+    const nomAffaire = x => '<span class="ref">' + esc(x.ref) + '</span>'
+        + (x.description ? '<span class="desc">' + esc(x.description) + '</span>' : '');
+    const ligneEnCours = x => '<tr><td>' + nomAffaire(x) + '</td><td>' + statutHTML(x) + '</td>'
+        + '<td class="liv">' + livraisonHTML(x) + '</td></tr>';
+    const ligneTerminee = x => '<tr><td>' + nomAffaire(x) + '</td>'
+        + '<td class="liv"><span class="m">Terminée le </span>' + dateFr(x.fin) + '</td>'
         + '<td class="num">' + eur(x.montant) + '</td></tr>';
 
     function jaugeHTML(d) {
@@ -89,7 +104,7 @@
         const situation = 'Situation au ' + new Date().toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit' });
         const f = d.forfait;
         if (!f) {
-            return '<div class="j"><div class="j-l1"><span class="j-titre">Encours · ' + nomMois + '</span></div>'
+            return '<div class="j"><div class="j-l1"><span class="j-titre">Terminé en ' + nomMois + '</span></div>'
                 + '<div class="j-l2"><b class="j-val">' + eur(d.encours) + '</b><span class="j-sur">HT</span></div>'
                 + '<div class="j-l3"><span>' + situation + '</span></div></div>';
         }
@@ -110,18 +125,40 @@
         $('#ecNom').textContent = d.moi.nom || d.moi.email;
         $('#ecClient').textContent = d.client.nom;
         $('#ecContenu').innerHTML = '<section class="bloc">' + jaugeHTML(d)
-            + (d.maintenance.length
-                ? '<table class="t"><thead><tr><th>Intervention</th><th>Statut</th><th>Livraison</th><th>Ce mois HT</th></tr></thead><tbody>'
-                    + d.maintenance.map(ligne).join('') + '</tbody></table>'
-                : '<p class="vide">Aucune intervention de maintenance ce mois-ci.</p>')
+            // les affaires terminées du mois : leur HT remplit la jauge
+            + (d.terminees.length
+                ? '<table class="t"><thead><tr><th>Terminées ce mois-ci</th><th>Terminée le</th><th>Montant HT</th></tr></thead><tbody>'
+                    + d.terminees.map(ligneTerminee).join('') + '</tbody></table>'
+                : '<p class="vide">Aucune affaire terminée ce mois-ci.</p>')
             + '</section>'
-            + (d.devis.length
-                ? '<section class="bloc"><div class="bloc-h"><h2>Affaires sur devis</h2><span>Hors forfait</span></div>'
-                    + '<table class="t"><thead><tr><th>Affaire</th><th>Statut</th><th>Livraison</th><th>Montant HT</th></tr></thead><tbody>'
-                    + d.devis.map(ligne).join('') + '</tbody></table></section>'
-                : '');
+            + '<section class="bloc"><div class="bloc-h"><h2>Affaires en cours</h2></div>'
+            + (d.enCours.length
+                ? '<table class="t"><thead><tr><th>Affaire</th><th>Statut</th><th>Livraison estimée</th></tr></thead><tbody>'
+                    + d.enCours.map(ligneEnCours).join('') + '</tbody></table>'
+                : '<p class="vide">Aucune affaire en cours.</p>')
+            + '</section>';
         const aj = $('#btnAjuster');
         if (aj) aj.addEventListener('click', ouvrirForfait);
+        $$('[data-date]').forEach(b => b.addEventListener('click', () => {
+            const f = $('[data-date-form="' + b.dataset.date + '"]');
+            b.hidden = true;
+            f.hidden = false;
+            f.querySelector('input').focus();
+        }));
+        $$('[data-date-form]').forEach(f => f.addEventListener('submit', async ev => {
+            ev.preventDefault();
+            const champ = f.querySelector('input');
+            if (!champ.value) { champ.focus(); return; }
+            try {
+                donnees = await api('/livraison', 'PUT', { affaireId: f.dataset.dateForm, date: champ.value });
+                rendreEspace(donnees);
+                $$('.j-barre i').forEach(i => { i.style.transition = 'none'; i.style.width = i.dataset.w + '%'; });
+            } catch (e) {
+                champ.setCustomValidity(message(e));
+                champ.reportValidity();
+                champ.addEventListener('input', () => champ.setCustomValidity(''), { once: true });
+            }
+        }));
     }
     // la barre se remplit une fois l'espace à l'écran
     function remplirJauge() {

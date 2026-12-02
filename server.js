@@ -212,6 +212,8 @@ app.put('/api/affaires/:id', route('Erreur de mise à jour', async (req, res) =>
     // échéancier : dates au format AAAA-MM-JJ (vide = aucune)
     if (b.dateDebut !== undefined) set('date_debut', b.dateDebut || null);
     if (b.dateLivraison !== undefined) set('date_livraison', b.dateLivraison || null);
+    // la date fixée par Somépré remplace celle indiquée par le client
+    if (b.dateLivraison !== undefined) set('livraison_par_client', false);
     if (b.suiviEcheance !== undefined) set('suivi_echeance', !!b.suiviEcheance);
 
     if (sets.length) {
