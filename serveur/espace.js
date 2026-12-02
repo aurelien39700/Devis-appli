@@ -58,7 +58,8 @@ async function termineesDuMois(clientIds, calculerSynthese) {
         return {
             clientId: a.clientId, ref: a.name, description: a.description || '',
             fin: rows.find(r => r.id === a.id).fin,
-            montant: arrondi(chiffre ? s.totaux.prixDevis : s.totaux.prixReel)
+            // le prix fixé à la main par Somépré a toujours le dessus
+            montant: arrondi(a.prixManuel != null ? a.prixManuel : chiffre ? s.totaux.prixDevis : s.totaux.prixReel)
         };
     }).sort((x, y) => String(y.fin).localeCompare(String(x.fin)));
 }
@@ -77,6 +78,8 @@ async function donneesEspace(session, { calculerSynthese }) {
         termineesDuMois([session.client_id], calculerSynthese),
         debutDuMois()
     ]);
+    const commentaires = enCours.rows.length ? await repo.listCommentaires(
+        'WHERE affaire_id = ANY($1)', [enCours.rows.map(a => a.id)]) : [];
     return {
         client: { nom: client ? client.name : '' },
         moi: { nom: session.nom, email: session.email },
@@ -94,7 +97,9 @@ async function donneesEspace(session, { calculerSynthese }) {
             delai: a.delai || '',
             reponse: a.reponse_action || null,
             // la page devis existante (accepter / refuser), en attente de réponse
-            lien: a.statut === 'envoye' && a.token ? '/client.html?t=' + encodeURIComponent(a.token) : null
+            lien: a.statut === 'envoye' && a.token ? '/client.html?t=' + encodeURIComponent(a.token) : null,
+            commentaires: commentaires.filter(c => c.affaireId === a.id)
+                .map(c => ({ auteur: c.auteur, texte: c.texte, date: c.date }))
         })),
         terminees: terminees.map(a => ({ ref: a.ref, description: a.description, fin: a.fin, montant: a.montant }))
     };
@@ -192,6 +197,21 @@ module.exports = function brancherEspace(app, { route, montantsClient, calculerS
     }));
 
     // Le client ajuste lui-même son forfait mensuel (tracé, visible dans Gestion)
+    // Un commentaire du client sur une de ses affaires en cours (lu dans l'atelier)
+    app.post('/api/espace/commentaire', exigerClient(async (req, res) => {
+        const texte = String(req.body.texte || '').trim();
+        if (!texte) return res.status(400).json({ error: 'Écrivez votre commentaire' });
+        if (texte.length > 1000) return res.status(400).json({ error: 'Commentaire trop long (1 000 caractères au plus)' });
+        const { rowCount } = await db.query(
+            `INSERT INTO affaire_commentaires (affaire_id, acces_id, auteur, texte)
+             SELECT a.id, $3, $4, $5 FROM affaires a
+             WHERE a.id = $1 AND a.client_id = $2 AND a.statut IN ('en_cours', 'envoye')`,
+            [String(req.body.affaireId || ''), req.client.client_id, req.client.id,
+             req.client.nom || req.client.email, texte]);
+        if (!rowCount) return res.status(404).json({ error: 'Affaire introuvable' });
+        res.json(await donneesEspace(req.client, calculs));
+    }));
+
     // Une affaire en cours sans date de livraison : le client indique la sienne
     // (seulement la sienne, en cours, sans date ; Somépré peut la changer ensuite)
     app.put('/api/espace/livraison', exigerClient(async (req, res) => {

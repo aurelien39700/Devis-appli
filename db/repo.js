@@ -30,7 +30,10 @@ const affaireApi = r => sansNull({
     coeffRegie: r.coeff_regie,
     dateDebut: r.date_debut,
     dateLivraison: r.date_livraison,
-    suiviEcheance: !!r.suivi_echeance
+    suiviEcheance: !!r.suivi_echeance,
+    // prix de vente HT fixé à la main (absent = calculé)
+    prixManuel: r.prix_vente_manuel,
+    livraisonParClient: !!r.livraison_par_client
 });
 
 const entryApi = r => ({
@@ -247,7 +250,15 @@ async function userIdParNom(client, nom) {
     return rows[0] ? rows[0].id : null;
 }
 
+// Commentaires des clients (espace client), du plus ancien au plus récent
+async function listCommentaires(where = '', params = []) {
+    const { rows } = await query(
+        `SELECT id, affaire_id, auteur, texte, lu, cree_le FROM affaire_commentaires ${where} ORDER BY cree_le, id`, params);
+    return rows.map(r => ({ id: r.id, affaireId: r.affaire_id, auteur: r.auteur, texte: r.texte, lu: r.lu, date: r.cree_le }));
+}
+
 module.exports = {
+    listCommentaires,
     listUsers, listPostes, listAffaires, getAffaire, listEntries, getEntry,
     listClients, getClient, listDevis, getDevis, getDevisParToken,
     listBiblio, getEntreprise, listAchatsAffaire, ecrireAchatsAffaire, getReglages,

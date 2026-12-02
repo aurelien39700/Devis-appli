@@ -44,6 +44,7 @@
         histPeriode: '7',     // historique : '7', '30' (jours) ou 'tout'
         histRecherche: '',    // historique : filtre affaire / client
         reglages: { alerteJours: 7, alerteTemps: 70, alerteHeures: 50 },
+        commentaires: [],     // commentaires des clients (espace client)
         accesClients: { acces: [], forfaits: {}, mois: '' },   // espace client (admin)
         accesLien: null,      // dernier lien d'invitation / de mot de passe créé
         accesForm: false,     // formulaire « Nouvel accès » ouvert
@@ -142,6 +143,7 @@
             .sort((a, b) => (a.order !== undefined ? a.order : 999) - (b.order !== undefined ? b.order : 999));
         etat.users = tout.users || [];
         etat.reglages = tout.reglages || etat.reglages;
+        etat.commentaires = tout.commentaires || [];
         etat.achatsReels = {};
         (tout.achatsReels || []).forEach(x => { etat.achatsReels[x.affaireId] = parseFloat(x.total) || 0; });
         etat.devis = {};
@@ -233,7 +235,14 @@
     // Prix de vente HT réel : heures pointées au taux (celui du devis pour
     // les postes chiffrés, sinon celui du poste) x coefficient, plus les
     // achats réels sans marge.
+    // Prix de vente HT fixé à la main sur l'affaire (null = calculé) : quand il
+    // existe, il a toujours le dessus sur le calcul.
+    function prixManuelDe(a) {
+        const v = a && a.prixManuel;
+        return v === null || v === undefined || v === '' || isNaN(parseFloat(v)) ? null : parseFloat(v);
+    }
     function prixReelAffaire(a) {
+        if (prixManuelDe(a) !== null) return prixManuelDe(a);
         const d = etat.devis[a.id];
         const tauxDevis = {};
         if (d && d.data) {
@@ -788,7 +797,7 @@
                 + '<span class="e neutre">' + eur(prixReelAffaire(a)) + ' réel</span></div>';
         } else if (stade === 'brouillon' || stade === 'envoye') {
             bas = '<div class="carte-chiffres"><span>devis <b>' + h1(bud) + ' h</b></span>'
-                + '<span class="e neutre">' + eur(prixDevis(d)) + '</span></div>'
+                + '<span class="e neutre">' + eur(prixManuelDe(a) !== null ? prixManuelDe(a) : prixDevis(d)) + '</span></div>'
                 + '<div class="carte-note">'
                 + (stade === 'brouillon' ? 'chiffrage en cours'
                     : (d.reponseClient && d.reponseClient.action === 'refuse'
@@ -819,6 +828,8 @@
             + '<div class="carte-nom">' + esc(a.name) + '</div>'
             + (a.description ? '<div class="carte-desc">' + esc(a.description) + '</div>' : '')
             + '</div><span class="stade ' + stade + '">' + NOMS_STADE[stade] + '</span></div>'
+            + (etat.commentaires.some(x => x.affaireId === a.id && !x.lu)
+                ? '<div class="carte-com">Nouveau commentaire du client</div>' : '')
             + '<div class="carte-bas">' + bas
             + (a.dateLivraison && stadeDe(a) !== 'archivee' && stadeDe(a) !== 'terminee'
                 ? '<div class="carte-ech">' + pastilleEcheance(a, true) + '</div>' : '')
@@ -1561,9 +1572,29 @@
             + achatsHtml
             + achatsReelsHtml
             + datalists
+            + commentairesHtml(a)
             + syntheseHtml(a, d, enChiffrage, enRegie, modifiable);
 
         brancherFiche(a, d, modifiable);
+        marquerCommentairesLus(a);
+    }
+
+    /* ── commentaires laissés par le client depuis son espace ── */
+    function commentairesHtml(a) {
+        const liste = etat.commentaires.filter(x => x.affaireId === a.id);
+        if (!liste.length) return '';
+        return '<div class="bloc"><div class="titre"><h2>Commentaires du client</h2></div><div class="coms">'
+            + liste.slice().reverse().map(x => '<div class="com' + (x.lu ? '' : ' neuf') + '"><div class="com-t"><b>' + esc(x.auteur)
+                + '</b><span>' + new Date(x.date).toLocaleString('fr-FR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' })
+                + '</span>' + (x.lu ? '' : '<span class="com-neuf">nouveau</span>') + '</div><p>' + esc(x.texte) + '</p></div>').join('')
+            + '</div></div>';
+    }
+    function marquerCommentairesLus(a) {
+        const nonLus = etat.commentaires.filter(x => x.affaireId === a.id && !x.lu);
+        if (!nonLus.length || !estAdmin()) return;
+        api('/affaires/' + a.id + '/commentaires/lu', 'POST')
+            .then(() => nonLus.forEach(x => { x.lu = true; }))
+            .catch(() => { /* retentera à la prochaine ouverture */ });
     }
 
     /* ── bloc Livraison de la fiche : calendrier, raccourcis, suivi, avancement ── */
@@ -1627,7 +1658,8 @@
         const heuresReel = ((s && s.postes) || []).reduce((t, p) =>
             t + p.reelHeures * (tauxDevis[p.nom] !== undefined ? tauxDevis[p.nom] : p.reelTaux), 0);
         const achatsReel = totalAchats(etat.achatsReelsLocal);
-        return {
+        const manuel = prixManuelDe(a);
+        const c = {
             coeff: coeff,
             devisHeures: md.heures * coeff,
             devisAchats: md.achats,
@@ -1635,8 +1667,20 @@
             margeDevis: md.heures * (coeff - 1),
             reelHeures: heuresReel * coeff,
             reelAchats: achatsReel,
-            prixReel: heuresReel * coeff + achatsReel
+            prixReel: heuresReel * coeff + achatsReel,
+            manuel: manuel
         };
+        // prix affiché au chiffrage ; le calcul est gardé pour l'afficher à côté du prix manuel
+        c.prixChiffrage = c.prixDevis;
+        if (manuel !== null) {
+            c.prixChiffrageCalcule = c.prixDevis;
+            c.prixReelCalcule = c.prixReel;
+            c.prixChiffrage = manuel;
+            c.prixReel = manuel;
+            // marge : prix fixé moins les heures au taux et les achats
+            c.margeDevis = manuel - md.heures - md.achats;
+        }
+        return c;
     }
 
     function syntheseHtml(a, d, enChiffrage, enRegie, modifiable) {
@@ -1655,14 +1699,25 @@
             : '<div class="syn-coeff"><span>Coefficient de marge sur les heures</span>'
               + '<input type="number" step="0.05" min="1" value="' + c.coeff + '" data-coeff-regie></div>';
         const note = '<p class="syn-note">Achats et fournitures comptés à leur prix, sans marge.</p>';
+        // le prix de vente HT fixé à la main : il remplace le calcul partout
+        const calcul = enChiffrage ? (c.manuel !== null ? c.prixChiffrageCalcule : c.prixDevis)
+            : (c.manuel !== null ? c.prixReelCalcule : c.prixReel);
+        const manuelHtml = '<div class="syn-manuel' + (c.manuel !== null ? ' actif' : '') + '">'
+            + '<label for="fPrixManuel">Prix de vente HT fixé à la main</label>'
+            + '<span class="syn-manuel-saisie"><input type="number" id="fPrixManuel" min="0" step="0.01" inputmode="decimal" placeholder="Calcul" value="'
+            + (c.manuel !== null ? c.manuel : '') + '"><span>€</span></span>'
+            + (c.manuel !== null ? '<button type="button" class="btn btn-sm" data-prix-auto>Revenir au calcul</button>' : '')
+            + '<span class="syn-manuel-note" id="fPrixCalcule">' + (c.manuel !== null
+                ? 'Remplace le calcul (' + eur(calcul) + ') partout, y compris chez le client.'
+                : 'Vide : le prix est calculé. Rempli, il remplace toujours le calcul.') + '</span></div>';
 
         if (enChiffrage) {
             return '<div class="bloc"><div class="titre"><h2>Synthèse financière</h2></div><div class="syn">'
                 + tuile('', 'Heures, marge comprise', 'fSynHeures', eur(c.devisHeures))
                 + tuile('', 'Achats &amp; fournitures', 'fSynAchats', eur(c.devisAchats))
-                + tuile('prix', 'Prix de vente HT', 'fSynPrix', eur(c.prixDevis))
-                + tuile('marge', 'Marge sur les heures', 'fSynMarge', eur(c.margeDevis))
-                + '</div>' + coeffHtml + note + '</div>';
+                + tuile('prix' + (c.manuel !== null ? ' manuel' : ''), 'Prix de vente HT', 'fSynPrix', eur(c.prixChiffrage))
+                + tuile('marge', c.manuel !== null ? 'Marge' : 'Marge sur les heures', 'fSynMarge', eur(c.margeDevis))
+                + '</div>' + manuelHtml + coeffHtml + note + '</div>';
         }
         if (d && !enRegie) {
             const ec = ecartPrix(c);
@@ -1672,17 +1727,17 @@
                 + tuile('pointe', 'Heures pointées, marge comprise', 'fReelHeures', eur(c.reelHeures),
                     'fReelHeuresDet', h1(etat.syntheseLocale.totaux.reelHeures) + ' h pointées')
                 + tuile('', 'Achats &amp; fournitures réels', 'fReelAchats', eur(c.reelAchats))
-                + tuile('prix', 'Prix de vente réel HT', 'fPrixReel', eur(c.prixReel),
+                + tuile('prix' + (c.manuel !== null ? ' manuel' : ''), c.manuel !== null ? 'Prix de vente HT' : 'Prix de vente réel HT', 'fPrixReel', eur(c.prixReel),
                     'fEcartPrix', ec.texte)
-                + '</div>' + coeffHtml + note + '</div>';
+                + '</div>' + manuelHtml + coeffHtml + note + '</div>';
         }
         // affaire sans devis (ou devis vide) : le prix réel seul
         return '<div class="bloc"><div class="titre"><h2>Prix de vente</h2></div><div class="syn">'
             + tuile('pointe', 'Heures pointées', 'fReelH', h1(etat.syntheseLocale.totaux.reelHeures) + ' h')
             + tuile('', 'Heures, marge comprise', 'fReelHeures', eur(c.reelHeures))
             + tuile('', 'Achats &amp; fournitures réels', 'fReelAchats', eur(c.reelAchats))
-            + tuile('prix', 'Prix de vente réel HT', 'fPrixReel', eur(c.prixReel))
-            + '</div>' + coeffHtml + note + '</div>';
+            + tuile('prix' + (c.manuel !== null ? ' manuel' : ''), c.manuel !== null ? 'Prix de vente HT' : 'Prix de vente réel HT', 'fPrixReel', eur(c.prixReel))
+            + '</div>' + manuelHtml + coeffHtml + note + '</div>';
     }
 
     function detailPrix(heures, achats) {
@@ -1706,7 +1761,7 @@
         const pose = (id2, txt) => { const el = document.getElementById(id2); if (el) el.textContent = txt; };
         pose('fSynHeures', eur(c.devisHeures));
         pose('fSynAchats', eur(c.devisAchats));
-        pose('fSynPrix', eur(c.prixDevis));
+        pose('fSynPrix', eur(c.prixChiffrage));
         pose('fSynMarge', eur(c.margeDevis));
         pose('fPrixDevis', eur(c.prixDevis));
         pose('fPrixDevisDet', detailPrix(c.devisHeures, c.devisAchats));
@@ -2006,6 +2061,25 @@
 
         // coefficient d'une affaire sans devis : recalcul immédiat,
         // enregistrement sur l'affaire en arrière-plan
+        // prix de vente HT fixé à la main (vide = retour au calcul)
+        const prixManuelInp = document.querySelector('#fPrixManuel');
+        const enregistrerPrixManuel = async v => {
+            try {
+                const maj = await api('/affaires/' + a.id, 'PUT', { prixManuel: v });
+                a.prixManuel = maj.prixManuel;
+                rendreFiche();
+                toast(v === null ? 'Retour au prix calculé' : 'Prix de vente fixé : ' + eur(v));
+            } catch (err) { toast(err.message, true); }
+        };
+        if (prixManuelInp) prixManuelInp.addEventListener('change', () => {
+            const t = prixManuelInp.value.trim();
+            const v = t === '' ? null : parseFloat(t.replace(',', '.'));
+            if (v !== null && !(v >= 0)) { toast('Prix invalide', true); return; }
+            enregistrerPrixManuel(v);
+        });
+        const prixAuto = document.querySelector('#ficheContenu [data-prix-auto]');
+        if (prixAuto) prixAuto.addEventListener('click', () => enregistrerPrixManuel(null));
+
         const coeffRegieInp = document.querySelector('#ficheContenu [data-coeff-regie]');
         if (coeffRegieInp) coeffRegieInp.addEventListener('change', async () => {
             a.coeffRegie = parseFloat(coeffRegieInp.value) || 1.2;

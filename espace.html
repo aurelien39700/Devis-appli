@@ -100,8 +100,36 @@ a.pill{border-color:currentColor;}
 .bloc{background:var(--paper);border:1px solid var(--line-soft);border-radius:14px;overflow:hidden;}
 .bloc-h{padding:18px 22px 14px;display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:4px 16px;}
 .bloc-h h2{font-size:18px;}
-.bloc-h span{font-size:13.5px;color:var(--ink-dim);}
+.bloc-h span{display:block;font-size:13.5px;color:var(--ink-dim);margin-top:2px;}
+.bloc-h h2{font-size:20px;}
+.bloc-total{font-family:var(--f-data);font-size:16px;font-variant-numeric:tabular-nums;white-space:nowrap;}
+.bloc-eyebrow{padding:16px 22px 0;font-size:12.5px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--arc);}
+.bloc-eyebrow + .j{padding-top:8px;}
+.ec{gap:22px;}
 .vide{padding:16px 22px 20px;color:var(--ink-dim);font-size:14px;border-top:1px solid var(--line-soft);}
+
+/* en cours : une affaire par ligne, ses commentaires dessous */
+.affs{list-style:none;margin:0;padding:0;border-top:1px solid var(--line-soft);}
+.aff{padding:16px 22px;border-top:1px solid var(--line-soft);display:grid;gap:10px;}
+.aff:first-child{border-top:0;}
+.aff-haut{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(150px,auto);gap:8px 20px;align-items:center;}
+.aff-statut{justify-self:start;}
+.aff-liv{text-align:right;font-size:14px;color:var(--ink-mid);}
+.aff-lab{display:block;font-size:12px;color:var(--ink-dim);}
+.aff .coms{list-style:none;margin:0;padding:0;display:grid;gap:6px;}
+.aff .coms li{background:var(--paper-2);border-radius:8px;padding:8px 12px;}
+.com-t{font-size:12px;color:var(--ink-dim);}
+.aff .coms p{margin:2px 0 0;font-size:14px;white-space:pre-wrap;overflow-wrap:anywhere;}
+.lien-com{justify-self:start;border:0;background:none;padding:2px 0;color:var(--arc);font-size:13.5px;font-weight:600;}
+.saisie-com{display:grid;gap:8px;}
+.saisie-com textarea{resize:vertical;min-height:72px;font-size:15px;}
+.saisie-com div{display:flex;gap:8px;justify-content:flex-end;}
+@media (max-width:620px){
+  .aff-haut{grid-template-columns:minmax(0,1fr) auto;}
+  .aff-nom{grid-column:1 / -1;}
+  .aff-liv{text-align:right;}
+  .aff{padding:14px 16px;}
+}
 .charge{padding:40px 22px;text-align:center;color:var(--ink-dim);}
 
 /* la jauge du forfait */
@@ -351,6 +379,6 @@ html.intro-active,html.intro-active body{overflow:hidden;}
   <button type="button" class="intro-passer">Passer</button>
 </div>
 
-<script src="espace.js?v=20261202-1"></script>
+<script src="espace.js?v=20261202-2"></script>
 </body>
 </html>

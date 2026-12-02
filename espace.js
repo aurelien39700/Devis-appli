@@ -91,8 +91,21 @@
     }
     const nomAffaire = x => '<span class="ref">' + esc(x.ref) + '</span>'
         + (x.description ? '<span class="desc">' + esc(x.description) + '</span>' : '');
-    const ligneEnCours = x => '<tr><td>' + nomAffaire(x) + '</td><td>' + statutHTML(x) + '</td>'
-        + '<td class="liv">' + livraisonHTML(x) + '</td></tr>';
+    // Une affaire en cours : nom, statut, livraison estimée, puis ses commentaires
+    const quand = iso => new Date(iso).toLocaleString('fr-FR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+    const affaireEnCours = x => '<li class="aff">'
+        + '<div class="aff-haut"><div class="aff-nom">' + nomAffaire(x) + '</div>'
+        + '<div class="aff-statut">' + statutHTML(x) + '</div>'
+        + '<div class="aff-liv"><span class="aff-lab">Livraison estimée</span>' + livraisonHTML(x) + '</div></div>'
+        + (x.commentaires.length ? '<ul class="coms">' + x.commentaires.map(c => '<li><span class="com-t">' + esc(c.auteur)
+            + ' · ' + quand(c.date) + '</span><p>' + esc(c.texte) + '</p></li>').join('') + '</ul>' : '')
+        + '<button type="button" class="lien-com" data-com="' + esc(x.id) + '">Laisser un commentaire</button>'
+        + '<form class="saisie-com" data-com-form="' + esc(x.id) + '" hidden>'
+        + '<textarea class="in" rows="3" maxlength="1000" aria-label="Commentaire sur ' + esc(x.ref)
+        + '" placeholder="Une précision, une question, une urgence : Somépré le lira sur l’affaire."></textarea>'
+        + '<div><button type="button" class="btn btn-sm" data-com-annule>Annuler</button>'
+        + '<button type="submit" class="btn btn-arc btn-sm">Envoyer</button></div></form>'
+        + '</li>';
     const ligneTerminee = x => '<tr><td>' + nomAffaire(x) + '</td>'
         + '<td class="liv"><span class="m">Terminée le </span>' + dateFr(x.fin) + '</td>'
         + '<td class="num">' + eur(x.montant) + '</td></tr>';
@@ -124,18 +137,22 @@
         $('#ecAv').textContent = initiales(d.moi.nom || d.moi.email);
         $('#ecNom').textContent = d.moi.nom || d.moi.email;
         $('#ecClient').textContent = d.client.nom;
-        $('#ecContenu').innerHTML = '<section class="bloc">' + jaugeHTML(d)
-            // les affaires terminées du mois : leur HT remplit la jauge
+        const mois = versDate(d.mois).toLocaleDateString('fr-FR', { month: 'long' });
+        const n = d.enCours.length;
+        // trois compartiments : le forfait, ce qui est terminé (et compté), ce qui est en cours
+        $('#ecContenu').innerHTML = '<section class="bloc"><div class="bloc-eyebrow">Votre forfait</div>' + jaugeHTML(d) + '</section>'
+            + '<section class="bloc"><div class="bloc-h"><div><h2>Terminées en ' + mois + '</h2>'
+            + '<span>Elles remplissent votre forfait</span></div>'
+            + (d.terminees.length ? '<b class="bloc-total">' + eur(d.encours) + ' HT</b>' : '') + '</div>'
             + (d.terminees.length
-                ? '<table class="t"><thead><tr><th>Terminées ce mois-ci</th><th>Terminée le</th><th>Montant HT</th></tr></thead><tbody>'
+                ? '<table class="t"><thead><tr><th>Affaire</th><th>Terminée le</th><th>Montant HT</th></tr></thead><tbody>'
                     + d.terminees.map(ligneTerminee).join('') + '</tbody></table>'
                 : '<p class="vide">Aucune affaire terminée ce mois-ci.</p>')
             + '</section>'
-            + '<section class="bloc"><div class="bloc-h"><h2>Affaires en cours</h2></div>'
-            + (d.enCours.length
-                ? '<table class="t"><thead><tr><th>Affaire</th><th>Statut</th><th>Livraison estimée</th></tr></thead><tbody>'
-                    + d.enCours.map(ligneEnCours).join('') + '</tbody></table>'
-                : '<p class="vide">Aucune affaire en cours.</p>')
+            + '<section class="bloc"><div class="bloc-h"><div><h2>En cours</h2>'
+            + '<span>' + (n ? n + (n > 1 ? ' affaires' : ' affaire') + ' à l’atelier · sans prix' : 'Rien à l’atelier pour le moment')
+            + '</span></div></div>'
+            + (n ? '<ul class="affs">' + d.enCours.map(affaireEnCours).join('') + '</ul>' : '')
             + '</section>';
         const aj = $('#btnAjuster');
         if (aj) aj.addEventListener('click', ouvrirForfait);
@@ -145,6 +162,35 @@
             f.hidden = false;
             f.querySelector('input').focus();
         }));
+        $$('[data-com]').forEach(b => b.addEventListener('click', () => {
+            const f = $('[data-com-form="' + b.dataset.com + '"]');
+            b.hidden = true;
+            f.hidden = false;
+            f.querySelector('textarea').focus();
+        }));
+        $$('[data-com-form]').forEach(f => {
+            f.querySelector('[data-com-annule]').addEventListener('click', () => {
+                f.hidden = true;
+                $('[data-com="' + f.dataset.comForm + '"]').hidden = false;
+            });
+            f.addEventListener('submit', async ev => {
+                ev.preventDefault();
+                const zone = f.querySelector('textarea'), texte = zone.value.trim();
+                if (!texte) { zone.focus(); return; }
+                const btn = f.querySelector('button[type="submit"]');
+                btn.disabled = true;
+                try {
+                    donnees = await api('/commentaire', 'POST', { affaireId: f.dataset.comForm, texte: texte });
+                    rendreEspace(donnees);
+                    $$('.j-barre i').forEach(i => { i.style.transition = 'none'; i.style.width = i.dataset.w + '%'; });
+                } catch (e) {
+                    btn.disabled = false;
+                    zone.setCustomValidity(message(e));
+                    zone.reportValidity();
+                    zone.addEventListener('input', () => zone.setCustomValidity(''), { once: true });
+                }
+            });
+        });
         $$('[data-date-form]').forEach(f => f.addEventListener('submit', async ev => {
             ev.preventDefault();
             const champ = f.querySelector('input');

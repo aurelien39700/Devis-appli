@@ -64,15 +64,16 @@ const num = v => (v === '' || v === null || v === undefined) ? null : (parseFloa
 
 // GET - Chargement groupé utilisé par le front (entrées + référentiels)
 app.get('/api/entries', route('Erreur de lecture', async (req, res) => {
-    const [entries, clients, affaires, postes, users, achats, fournisseurs, achatsReels, reglages] = await Promise.all([
+    const [entries, clients, affaires, postes, users, achats, fournisseurs, achatsReels, reglages, commentaires] = await Promise.all([
         repo.listEntries(), repo.listClients(), repo.listAffaires(), repo.listPostes(),
         repo.listUsers(), repo.listBiblio('achats_biblio'), repo.listBiblio('fournisseurs'),
         // total des achats réels par affaire (pour les cartes de la liste)
         db.query(`SELECT affaire_id AS "affaireId", SUM(quantite * prix_unit) AS total
                   FROM affaire_achats GROUP BY affaire_id`).then(r => r.rows),
-        repo.getReglages()
+        repo.getReglages(),
+        repo.listCommentaires()
     ]);
-    res.json({ entries, clients, affaires, postes, users, achats, fournisseurs, achatsReels, reglages });
+    res.json({ entries, clients, affaires, postes, users, achats, fournisseurs, achatsReels, reglages, commentaires });
 }));
 
 // Un compte sans droits admin ne touche qu'à ses propres saisies.
@@ -215,6 +216,12 @@ app.put('/api/affaires/:id', route('Erreur de mise à jour', async (req, res) =>
     // la date fixée par Somépré remplace celle indiquée par le client
     if (b.dateLivraison !== undefined) set('livraison_par_client', false);
     if (b.suiviEcheance !== undefined) set('suivi_echeance', !!b.suiviEcheance);
+    // prix de vente HT fixé à la main : vide = retour au calcul
+    if (b.prixManuel !== undefined) {
+        const p = b.prixManuel === null || b.prixManuel === '' ? null : parseFloat(b.prixManuel);
+        if (p !== null && !(p >= 0)) return res.status(400).json({ error: 'Prix invalide' });
+        set('prix_vente_manuel', p === null ? null : Math.round(p * 100) / 100);
+    }
 
     if (sets.length) {
         vals.push(req.params.id);
@@ -310,6 +317,12 @@ async function demarrerAffaire(c, affaireId) {
 }
 
 // DELETE - Supprimer une affaire (ses entrées, son devis et ses achats suivent en cascade)
+// Les commentaires du client sur une affaire ont été lus (fiche ouverte)
+app.post('/api/affaires/:id/commentaires/lu', route('Erreur de mise à jour', async (req, res) => {
+    await db.query('UPDATE affaire_commentaires SET lu = TRUE WHERE affaire_id = $1 AND NOT lu', [req.params.id]);
+    res.json({ success: true });
+}));
+
 app.delete('/api/affaires/:id', route('Erreur de suppression', async (req, res) => {
     await db.query('DELETE FROM affaires WHERE id = $1', [req.params.id]);
     res.json({ success: true });
@@ -669,7 +682,7 @@ app.get('/api/public/devis/:token', route('Erreur de lecture', async (req, res) 
             reglement: devis.reglement || '',
             echeances: devis.echeances || [],
             // pas de detail : le client ne voit que le total
-            montants: { totalHT: montantsClient(devis).totalHT },
+            montants: { totalHT: affaire.prixManuel != null ? affaire.prixManuel : montantsClient(devis).totalHT },
             reponse: devis.reponseClient || null,
             repondable: affaire.statut === 'envoye' && !devis.reponseClient
         }
