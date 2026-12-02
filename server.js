@@ -332,6 +332,34 @@ app.delete('/api/affaires/:id/commentaires/:cid', route('Erreur de suppression',
 
 app.post('/api/affaires/:id/commentaires/lu', route('Erreur de mise à jour', async (req, res) => {
     await db.query('UPDATE affaire_commentaires SET lu = TRUE WHERE affaire_id = $1 AND NOT lu', [req.params.id]);
+    // la fiche est ouverte : ses nouveautés sont vues
+    await db.query('UPDATE notifications SET lu = TRUE WHERE affaire_id = $1 AND NOT lu', [req.params.id]);
+    res.json({ success: true });
+}));
+
+// ===== Nouveautés de l'espace client (cloche de l'atelier, admin) =====
+const adminSeul = (req, res, next) => (req.moi && req.moi.admin)
+    ? next() : res.status(403).json({ error: 'Réservé aux administrateurs' });
+
+app.get('/api/notifications', adminSeul, route('Erreur de lecture', async (req, res) => {
+    const { rows } = await db.query(
+        `SELECT n.id, n.type, n.affaire_id, n.auteur, n.texte, n.lu, n.cree_le, a.name AS affaire, c.name AS client
+         FROM notifications n JOIN affaires a ON a.id = n.affaire_id LEFT JOIN clients c ON c.id = a.client_id
+         ORDER BY n.cree_le DESC, n.id DESC LIMIT 50`);
+    const { rows: [n] } = await db.query('SELECT count(*)::int AS n FROM notifications WHERE NOT lu');
+    res.json({ nonLues: n.n, notifications: rows.map(r => ({
+        id: r.id, type: r.type, affaireId: r.affaire_id, affaire: r.affaire, client: r.client || '',
+        auteur: r.auteur, texte: r.texte, lu: r.lu, date: r.cree_le
+    })) });
+}));
+
+// Marquer lues : une liste d'ids, ou tout
+app.post('/api/notifications/lu', adminSeul, route('Erreur de mise à jour', async (req, res) => {
+    if (req.body.tout === true) await db.query('UPDATE notifications SET lu = TRUE WHERE NOT lu');
+    else {
+        const ids = (Array.isArray(req.body.ids) ? req.body.ids : []).map(String).filter(x => /^\d{1,18}$/.test(x));
+        if (ids.length) await db.query('UPDATE notifications SET lu = TRUE WHERE id = ANY($1)', [ids]);
+    }
     res.json({ success: true });
 }));
 

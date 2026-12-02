@@ -182,22 +182,137 @@
         }
     }
     const commentairesNonLus = () => etat.commentaires.filter(x => !x.lu);
-    // Notification : un commentaire arrivé depuis le dernier chargement
-    let commentairesConnus = null;
-    function signalerNouveauxCommentaires() {
-        if (!estAdmin()) return;
-        const ids = new Set(etat.commentaires.map(x => x.id));
-        if (commentairesConnus) {
-            const neufs = commentairesNonLus().filter(x => !commentairesConnus.has(x.id));
-            if (neufs.length) {
-                const x = neufs[neufs.length - 1];
-                const a = etat.affaires.find(y => y.id === x.affaireId);
-                toast(neufs.length > 1 ? neufs.length + ' nouveaux commentaires clients'
-                    : 'Nouveau commentaire de ' + x.auteur + (a ? ' sur ' + a.name : ''));
-            }
+    // (les nouveautés sont désormais signalées par la cloche ci-dessous)
+    function signalerNouveauxCommentaires() { chargerNotifs(); }
+
+    /* ═══════════════ Nouveautés des clients : cloche, alerte, onglet, navigateur ═══════════════
+       Un commentaire ou une date de livraison indiquée depuis l'espace client :
+       - la cloche de l'en-tête compte ce qui n'est pas lu et liste les nouveautés ;
+       - une alerte reste en haut de l'écran jusqu'à ce qu'on la ferme ou l'ouvre ;
+       - le titre de l'onglet affiche le nombre, et le navigateur prévient (si autorisé).
+       Vérifié toutes les 20 secondes ; ouvrir la fiche de l'affaire la marque lue. */
+    etat.notifs = { nonLues: 0, notifications: [] };
+    let notifsConnues = null;
+    const TITRE_PAGE = document.title;
+    const dateFrNotif = iso => versDate(iso).toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit', year: 'numeric' });
+    const quandNotif = iso => new Date(iso).toLocaleString('fr-FR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+    const resumeNotif = n => n.type === 'livraison'
+        ? n.auteur + ' a indiqué une livraison le ' + dateFrNotif(n.texte)
+        : n.auteur + ' : « ' + n.texte + ' »';
+
+    async function chargerNotifs() {
+        if (!etat.moi || !estAdmin()) return;
+        try { etat.notifs = await api('/notifications?_t=' + Date.now()); } catch (e) { return; }
+        const nonLues = etat.notifs.notifications.filter(n => !n.lu);
+        // au premier chargement on signale ce qui attend ; ensuite seulement ce qui arrive
+        const premier = !notifsConnues;
+        const neuves = premier ? nonLues : nonLues.filter(n => !notifsConnues.has(n.id));
+        notifsConnues = new Set(etat.notifs.notifications.map(n => n.id));
+        majCloche();
+        if (!neuves.length) return;
+        // du nouveau côté client (date, commentaire) : les données de l'atelier sont rechargées
+        if (!premier) {
+            try {
+                await chargerTout();
+                if (etat.vue === 'affaires') rendreListeAffaires();
+                else if (etat.vue === 'pointage') rendrePointage();
+            } catch (e) { /* la synchronisation suivante rattrapera */ }
         }
-        commentairesConnus = ids;
+        alerterNouveautes(neuves, premier);
     }
+    function majCloche() {
+        const n = etat.notifs.nonLues;
+        const b = $('#badgeCloche');
+        b.hidden = !n;
+        b.textContent = n > 99 ? '99+' : n;
+        $('#btnCloche').classList.toggle('a-lire', n > 0);
+        document.title = n ? '(' + n + ') ' + TITRE_PAGE : TITRE_PAGE;
+        if (!$('#panneauNotifs').hidden) rendrePanneauNotifs();
+    }
+    function alerterNouveautes(neuves, auDemarrage) {
+        const n = neuves[0], plusieurs = neuves.length > 1;
+        const titre = plusieurs ? neuves.length + ' nouveautés de vos clients'
+            : (n.type === 'livraison' ? 'Date de livraison indiquée' : 'Nouveau commentaire') + ' · ' + n.affaire;
+        const detail = plusieurs ? Array.from(new Set(neuves.map(x => x.affaire))).join(', ') : resumeNotif(n);
+        const zone = $('#alerteNotif');
+        zone.className = 'alerte-notif ' + (plusieurs ? 'commentaire' : n.type);
+        zone.innerHTML = '<svg class="an-ico" viewBox="0 0 24 24"><path d="M6 16V11a6 6 0 1 1 12 0v5l1.5 2h-15z"/><path d="M10 20.5a2 2 0 0 0 4 0"/></svg>'
+            + '<div class="an-t"><b>' + esc(titre) + '</b><span>' + esc(detail) + '</span></div>'
+            + (plusieurs ? '<button type="button" class="btn btn-arc btn-sm" data-an-liste>Voir</button>'
+                : '<button type="button" class="btn btn-arc btn-sm" data-an-voir="' + attr(n.affaireId) + '">Ouvrir l\x27affaire</button>')
+            + '<button type="button" class="an-x" data-an-ferme aria-label="Fermer">×</button>';
+        zone.hidden = false;
+        zone.classList.remove('entre'); void zone.offsetWidth; zone.classList.add('entre');
+        // notification du navigateur (seulement pour ce qui arrive en cours de route)
+        if (!auDemarrage && 'Notification' in window && Notification.permission === 'granted') {
+            try {
+                new Notification('Somépré · ' + (plusieurs ? neuves.length + ' nouveautés clients' : n.affaire), {
+                    body: plusieurs ? detail : resumeNotif(n), tag: 'somepre-' + n.id, icon: 'img/icone-192.png'
+                });
+            } catch (e) { /* notifications indisponibles */ }
+        }
+    }
+    function rendrePanneauNotifs() {
+        const L = etat.notifs.notifications;
+        const demande = 'Notification' in window && Notification.permission === 'default';
+        $('#panneauNotifs').innerHTML = '<div class="pn-h"><b>Nouveautés des clients</b>'
+            + (etat.notifs.nonLues ? '<button type="button" class="pn-lien" data-pn-tout>Tout marquer lu</button>' : '') + '</div>'
+            + (demande ? '<button type="button" class="pn-activer" data-pn-activer>Être aussi prévenu par le navigateur</button>' : '')
+            + (L.length ? '<ul class="pn-liste">' + L.map(n => '<li><button type="button" class="pn-item' + (n.lu ? '' : ' neuf') + '" data-pn-affaire="' + attr(n.affaireId) + '">'
+                + '<span class="pn-l1"><span class="pn-type ' + n.type + '">' + (n.type === 'livraison' ? 'Livraison' : 'Commentaire') + '</span>'
+                + '<b>' + esc(n.affaire) + '</b><small>' + esc(n.client) + '</small><span class="pn-quand">' + quandNotif(n.date) + '</span></span>'
+                + '<span class="pn-txt">' + esc(resumeNotif(n)) + '</span></button></li>').join('') + '</ul>'
+                : '<p class="pn-vide">Aucune nouveauté pour le moment.</p>');
+    }
+    function ouvrirAffaireNotif(id) {
+        $('#panneauNotifs').hidden = true;
+        $('#btnCloche').setAttribute('aria-expanded', 'false');
+        $('#alerteNotif').hidden = true;
+        if (!etat.affaires.some(a => a.id === id)) { toast('Affaire introuvable', true); return; }
+        etat.ficheId = id;
+        ouvrirFiche();
+    }
+    $('#btnCloche').addEventListener('click', ev => {
+        ev.stopPropagation();
+        const p = $('#panneauNotifs'), ouvrir = p.hidden;
+        if (ouvrir) rendrePanneauNotifs();
+        p.hidden = !ouvrir;
+        $('#btnCloche').setAttribute('aria-expanded', String(ouvrir));
+    });
+    $('#panneauNotifs').addEventListener('click', async ev => {
+        ev.stopPropagation();
+        const item = ev.target.closest('[data-pn-affaire]');
+        if (item) { ouvrirAffaireNotif(item.dataset.pnAffaire); return; }
+        if (ev.target.closest('[data-pn-tout]')) {
+            try { await api('/notifications/lu', 'POST', { tout: true }); await chargerNotifs(); }
+            catch (err) { toast(err.message, true); }
+            return;
+        }
+        if (ev.target.closest('[data-pn-activer]')) {
+            try { await Notification.requestPermission(); } catch (e) { /* refusé */ }
+            rendrePanneauNotifs();
+        }
+    });
+    $('#alerteNotif').addEventListener('click', ev => {
+        const voir = ev.target.closest('[data-an-voir]');
+        if (voir) { ouvrirAffaireNotif(voir.dataset.anVoir); return; }
+        if (ev.target.closest('[data-an-liste]')) {
+            ev.stopPropagation();   // sinon le clic, remonté au document, refermerait la liste
+            $('#alerteNotif').hidden = true;
+            rendrePanneauNotifs();
+            $('#panneauNotifs').hidden = false;
+            $('#btnCloche').setAttribute('aria-expanded', 'true');
+            return;
+        }
+        if (ev.target.closest('[data-an-ferme]')) $('#alerteNotif').hidden = true;
+    });
+    document.addEventListener('click', ev => {
+        if (!ev.target.closest('#clocheZone') && !$('#panneauNotifs').hidden) {
+            $('#panneauNotifs').hidden = true;
+            $('#btnCloche').setAttribute('aria-expanded', 'false');
+        }
+    });
+    setInterval(chargerNotifs, 20000);
 
     /* ═══════════════ échéancier : livraison promise et alertes ═══════════════ */
     const SVG_CAL = '<svg class="ico-cal" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>';
@@ -363,6 +478,12 @@
 
     function retourConnexion() {
         etat.moi = null;
+        // plus de nouveautés affichées pour la personne qui s'en va
+        notifsConnues = null;
+        etat.notifs = { nonLues: 0, notifications: [] };
+        document.title = TITRE_PAGE;
+        $('#alerteNotif').hidden = true;
+        $('#panneauNotifs').hidden = true;
         try { localStorage.removeItem('atelier_utilisateur'); } catch (e) { /* sans stockage */ }
         $('#ecranApp').classList.add('hidden');
         $('#fab').classList.add('hidden');
@@ -1636,9 +1757,18 @@
     }
     function marquerCommentairesLus(a) {
         const nonLus = etat.commentaires.filter(x => x.affaireId === a.id && !x.lu);
-        if (!nonLus.length || !estAdmin()) return;
+        const notifs = etat.notifs.notifications.filter(n => n.affaireId === a.id && !n.lu);
+        if ((!nonLus.length && !notifs.length) || !estAdmin()) return;
         api('/affaires/' + a.id + '/commentaires/lu', 'POST')
-            .then(() => { nonLus.forEach(x => { x.lu = true; }); majBadgeAffaires(); })
+            .then(() => {
+                nonLus.forEach(x => { x.lu = true; });
+                notifs.forEach(n => { n.lu = true; });
+                etat.notifs.nonLues = Math.max(0, etat.notifs.nonLues - notifs.length);
+                majBadgeAffaires();
+                majCloche();
+                const al = $('#alerteNotif');
+                if (!al.hidden && al.querySelector('[data-an-voir="' + a.id + '"]')) al.hidden = true;
+            })
             .catch(() => { /* retentera à la prochaine ouverture */ });
     }
     // supprimer un commentaire du client (après confirmation)
@@ -1684,7 +1814,7 @@
                 + (stade === 'en_cours' ? 'Choisissez la date promise au client.' : 'La date sera posée au démarrage de l\'affaire.') + '</p>' : '')
             + '<div class="liv-champs">'
             + '<div class="liv-champ"><label for="livDebut">Démarrage</label><input type="date" id="livDebut" data-ech="dateDebut" value="' + attr(a.dateDebut || '') + '"></div>'
-            + '<div class="liv-champ"><label for="livDate">Livraison promise</label><input type="date" id="livDate" data-ech="dateLivraison" value="' + attr(a.dateLivraison || '') + '"></div>'
+            + '<div class="liv-champ"><label for="livDate">Livraison promise' + (a.livraisonParClient ? ' <span class="liv-client">indiquée par le client</span>' : '') + '</label><input type="date" id="livDate" data-ech="dateLivraison" value="' + attr(a.dateLivraison || '') + '"></div>'
             + '<div class="liv-raccourcis"><span>Depuis le ' + (a.dateDebut ? 'démarrage' : 'jour') + ' :</span>'
             + [2, 4, 6, 8].map(n => '<button type="button" class="btn btn-sm" data-ech-plus="' + raccourci(n) + '">+' + n + ' sem</button>').join('') + '</div>'
             + '</div>'

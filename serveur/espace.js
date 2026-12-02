@@ -232,13 +232,18 @@ module.exports = function brancherEspace(app, { route, montantsClient, calculerS
         const texte = String(req.body.texte || '').trim();
         if (!texte) return res.status(400).json({ error: 'Écrivez votre commentaire' });
         if (texte.length > 1000) return res.status(400).json({ error: 'Commentaire trop long (1 000 caractères au plus)' });
-        const { rowCount } = await db.query(
+        const auteur = req.client.nom || req.client.email;
+        const { rows } = await db.query(
             `INSERT INTO affaire_commentaires (affaire_id, acces_id, auteur, texte)
              SELECT a.id, $3, $4, $5 FROM affaires a
-             WHERE a.id = $1 AND a.client_id = $2 AND a.statut IN ('en_cours', 'envoye')`,
-            [String(req.body.affaireId || ''), req.client.client_id, req.client.id,
-             req.client.nom || req.client.email, texte]);
-        if (!rowCount) return res.status(404).json({ error: 'Affaire introuvable' });
+             WHERE a.id = $1 AND a.client_id = $2 AND a.statut IN ('en_cours', 'envoye')
+             RETURNING id, affaire_id`,
+            [String(req.body.affaireId || ''), req.client.client_id, req.client.id, auteur, texte]);
+        if (!rows[0]) return res.status(404).json({ error: 'Affaire introuvable' });
+        // signalé à l'atelier (cloche, alerte)
+        await db.query(
+            `INSERT INTO notifications (type, affaire_id, commentaire_id, auteur, texte) VALUES ('commentaire', $1, $2, $3, $4)`,
+            [rows[0].affaire_id, rows[0].id, auteur, texte.slice(0, 300)]);
         res.json(await donneesEspace(req.client, calculs));
     }));
 
@@ -254,6 +259,10 @@ module.exports = function brancherEspace(app, { route, montantsClient, calculerS
              WHERE id = $1 AND client_id = $2 AND statut = 'en_cours' AND date_livraison IS NULL`,
             [String(req.body.affaireId || ''), req.client.client_id, date]);
         if (!rowCount) return res.status(409).json({ error: 'Cette affaire a déjà une date de livraison' });
+        // signalé à l'atelier : le client a fixé une date de livraison
+        await db.query(
+            `INSERT INTO notifications (type, affaire_id, auteur, texte) VALUES ('livraison', $1, $2, $3)`,
+            [String(req.body.affaireId), req.client.nom || req.client.email, date]);
         res.json(await donneesEspace(req.client, calculs));
     }));
 
