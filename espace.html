@@ -105,7 +105,72 @@ a.pill{border-color:currentColor;}
 .bloc-total{font-family:var(--f-data);font-size:16px;font-variant-numeric:tabular-nums;white-space:nowrap;}
 .bloc-eyebrow{padding:16px 22px 0;font-size:12.5px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--arc);}
 .bloc-eyebrow + .j{padding-top:8px;}
-.ec{gap:22px;}
+.ec{gap:22px;max-width:1160px;}
+
+/* ── parcours : trois groupes à gauche, la fiche de l'affaire à droite ── */
+.c-grille{display:grid;grid-template-columns:minmax(0,.95fr) minmax(0,1.5fr);gap:20px;align-items:start;}
+.liste{display:grid;gap:22px;}
+.groupe{--g:var(--wait);--gs:var(--wait-soft);border-top:3px solid var(--g);padding-top:10px;}
+.groupe.g-a{--g:var(--ok);--gs:var(--ok-soft);}
+.groupe.g-t{--g:var(--arc);--gs:var(--arc-soft);border-top:0;padding-top:0;}
+.g-h{display:flex;align-items:center;gap:8px;margin-bottom:8px;flex-wrap:wrap;}
+.g-h b{font-family:var(--f-display);font-size:16px;color:var(--g);}
+.g-n{min-width:22px;height:22px;padding:0 6px;border-radius:11px;background:var(--gs);color:var(--g);font:700 12.5px/22px var(--f-data);text-align:center;}
+.g-h small{margin-left:auto;color:var(--ink-dim);font-size:12.5px;}
+.g-somme{margin-left:auto;font-size:13.5px;color:var(--ink-mid);white-space:nowrap;}
+.g-somme b{font:700 15px var(--f-data);color:var(--ink);}
+.g-vide{font-size:13.5px;color:var(--ink-dim);padding:4px 2px;}
+.items{display:grid;gap:6px;}
+.item{text-align:left;background:var(--paper);border:1px solid var(--line-soft);border-radius:10px;padding:10px 12px;display:grid;gap:2px;}
+.item:hover{border-color:var(--line);}
+.item[aria-current=true]{border-color:var(--g);box-shadow:inset 3px 0 0 var(--g);}
+.item-l{display:flex;justify-content:space-between;align-items:baseline;gap:10px;}
+.item-l small{color:var(--ink-dim);font-size:12.5px;white-space:nowrap;font-variant-numeric:tabular-nums;}
+.item .desc{font-size:13.5px;}
+.item-com{font-size:12px;color:var(--arc);}
+.a-faire{color:var(--arc);}
+.pastille{display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:6px;vertical-align:1px;}
+/* la jauge : séparation du groupe des terminées, un segment par affaire */
+.barre{position:relative;display:flex;gap:2px;height:12px;border-radius:6px;background:var(--paper-3);overflow:hidden;}
+.barre i{display:block;height:100%;width:0;flex:none;transition:width .9s cubic-bezier(.2,.8,.2,1);}
+.barre i.on{box-shadow:inset 0 0 0 2px var(--ink);}
+.barre .limite{position:absolute;top:0;bottom:0;width:2px;background:var(--stop);}
+.g-pied{display:flex;align-items:center;gap:4px 14px;flex-wrap:wrap;margin:6px 0 10px;font-size:12.5px;color:var(--ink-mid);}
+.g-pied .lien{font-size:12.5px;padding:0;}
+.g-pied .dep,.histo .dep{color:var(--stop);}
+.histo{margin-left:auto;color:var(--ink-dim);}
+.histo b{font-weight:600;color:var(--ink-mid);}
+/* la fiche */
+.fiche{padding:20px 22px 22px;display:grid;gap:16px;position:sticky;top:16px;}
+.fiche-t h2{font-size:24px;margin-top:8px;}
+.fiche-t .desc{margin-top:2px;}
+.retour{display:none;justify-self:start;border:0;background:none;color:var(--arc);font-weight:600;padding:0;}
+.action{display:flex;gap:10px 14px;align-items:center;flex-wrap:wrap;padding:12px 14px;border-radius:10px;background:var(--arc-soft);}
+.action.v{background:var(--wait-soft);}
+.action.t{background:var(--ok-soft);}
+.action div{flex:1 1 200px;}
+.action b{display:block;}
+.action small{color:var(--ink-mid);font-size:13px;}
+.action .in{width:auto;padding:8px 10px;font-size:15px;}
+.btn-v{background:var(--wait);border-color:var(--wait);color:#fff;text-decoration:none;}
+.chrono{list-style:none;margin:0;padding:0 0 0 18px;border-left:2px solid var(--paper-3);display:grid;gap:10px;}
+.chrono li{position:relative;font-size:14px;}
+.chrono li::before{content:'';position:absolute;left:-24px;top:5px;width:10px;height:10px;border-radius:50%;background:var(--arc);}
+.chrono li.futur{color:var(--ink-dim);}
+.chrono li.futur::before{background:var(--paper);border:2px solid var(--line);}
+.chrono small{color:var(--ink-dim);margin-left:8px;}
+.echanges{display:grid;gap:8px;border-top:1px solid var(--line-soft);padding-top:14px;}
+.echanges h3{font-size:15px;}
+.echanges .coms{list-style:none;margin:0;padding:0;display:grid;gap:6px;}
+.echanges .coms li{background:var(--paper-2);border-radius:8px;padding:8px 12px;}
+.echanges .coms p{margin:2px 0 0;font-size:14px;white-space:pre-wrap;overflow-wrap:anywhere;}
+@media (max-width:860px){
+  .c-grille{grid-template-columns:minmax(0,1fr);}
+  .c-grille:not(.detail) .fiche{display:none;}
+  .c-grille.detail .liste{display:none;}
+  .retour{display:inline-block;}
+  .fiche{position:static;}
+}
 .vide{padding:16px 22px 20px;color:var(--ink-dim);font-size:14px;border-top:1px solid var(--line-soft);}
 
 /* en cours : une affaire par ligne, ses commentaires dessous */
@@ -379,6 +444,6 @@ html.intro-active,html.intro-active body{overflow:hidden;}
   <button type="button" class="intro-passer">Passer</button>
 </div>
 
-<script src="espace.js?v=20261202-2"></script>
+<script src="espace.js?v=20261202-3"></script>
 </body>
 </html>

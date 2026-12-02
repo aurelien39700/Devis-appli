@@ -33,14 +33,17 @@ async function debutDuMois() {
 // Affaires terminées ce mois-ci par client, avec leur montant HT.
 // Date de fin : celle enregistrée au passage en « terminée » ; pour les
 // affaires terminées avant cette version, la date de la dernière saisie.
-async function termineesDuMois(clientIds, calculerSynthese) {
+// recul = 0 pour le mois en cours, 1 pour le mois précédent…
+async function termineesDuMois(clientIds, calculerSynthese, recul = 0) {
     const { rows } = await db.query(
         `SELECT a.id, to_char(fin AT TIME ZONE '${FUSEAU}', 'YYYY-MM-DD') AS fin
          FROM (SELECT a.id, a.client_id,
                       COALESCE(a.terminee_le, (SELECT max(e.date) FROM entries e WHERE e.affaire_id = a.id)) AS fin
                FROM affaires a
-               WHERE a.client_id = ANY($1) AND a.statut IN ('terminee', 'archivee')) a
-         WHERE (fin AT TIME ZONE '${FUSEAU}') >= date_trunc('month', now() AT TIME ZONE '${FUSEAU}')`, [clientIds]);
+               WHERE a.client_id = ANY($1) AND a.statut IN ('terminee', 'archivee')) a,
+              LATERAL (SELECT date_trunc('month', now() AT TIME ZONE '${FUSEAU}') - make_interval(months => $2) AS d) m
+         WHERE (fin AT TIME ZONE '${FUSEAU}') >= m.d AND (fin AT TIME ZONE '${FUSEAU}') < m.d + interval '1 month'`,
+        [clientIds, recul]);
     if (!rows.length) return [];
     const ids = rows.map(r => r.id);
     const [affaires, devis, entries, postes, achats] = await Promise.all([
@@ -56,7 +59,7 @@ async function termineesDuMois(clientIds, calculerSynthese) {
             achatsReels: achats[ids.indexOf(a.id)], entries: entries.filter(e => e.affaireId === a.id) }, a.id);
         const chiffre = d && (s.totaux.budgetHeures > 0 || s.totaux.budgetAchats > 0);
         return {
-            clientId: a.clientId, ref: a.name, description: a.description || '',
+            id: a.id, clientId: a.clientId, ref: a.name, description: a.description || '',
             fin: rows.find(r => r.id === a.id).fin,
             // le prix fixé à la main par Somépré a toujours le dessus
             montant: arrondi(a.prixManuel != null ? a.prixManuel : chiffre ? s.totaux.prixDevis : s.totaux.prixReel)
@@ -65,21 +68,32 @@ async function termineesDuMois(clientIds, calculerSynthese) {
 }
 const somme = liste => arrondi(liste.reduce((t, a) => t + a.montant, 0));
 
-async function donneesEspace(session, { calculerSynthese }) {
-    const [{ rows: [client] }, enCours, terminees, debut] = await Promise.all([
-        db.query('SELECT name, forfait_mensuel, forfait_modifie_le, forfait_modifie_par FROM clients WHERE id = $1',
-            [session.client_id]),
+async function donneesEspace(session, { calculerSynthese, montantsClient }) {
+    const ids = [session.client_id];
+    const [{ rows: [client] }, enCours, terminees, moins1, moins2, debut] = await Promise.all([
+        db.query('SELECT name, forfait_mensuel, forfait_modifie_le, forfait_modifie_par FROM clients WHERE id = $1', ids),
         db.query(
             `SELECT a.id, a.name, a.description, a.statut, a.date_livraison, a.livraison_par_client,
-                    dv.token, dv.delai, dv.reponse_action
+                    a.date_debut, a.prix_vente_manuel, dv.token, dv.delai, dv.reponse_action,
+                    to_char(dv.updated_at AT TIME ZONE '${FUSEAU}', 'YYYY-MM-DD') AS devis_le
              FROM affaires a LEFT JOIN devis dv ON dv.affaire_id = a.id
              WHERE a.client_id = $1 AND a.statut IN ('en_cours', 'envoye')
-             ORDER BY a.statut = 'envoye', a.date_livraison NULLS LAST, a.id`, [session.client_id]),
-        termineesDuMois([session.client_id], calculerSynthese),
+             ORDER BY a.statut = 'envoye', a.date_livraison NULLS LAST, a.id`, ids),
+        termineesDuMois(ids, calculerSynthese, 0),
+        termineesDuMois(ids, calculerSynthese, 1),
+        termineesDuMois(ids, calculerSynthese, 2),
         debutDuMois()
     ]);
     const commentaires = enCours.rows.length ? await repo.listCommentaires(
         'WHERE affaire_id = ANY($1)', [enCours.rows.map(a => a.id)]) : [];
+    // montant du devis à valider (le prix fixé à la main a le dessus, comme sur la page devis)
+    const aValider = enCours.rows.filter(a => a.statut === 'envoye');
+    const devis = aValider.length ? await repo.listDevis('WHERE d.affaire_id = ANY($1)', [aValider.map(a => a.id)]) : [];
+    const montantDevis = a => {
+        if (a.prix_vente_manuel != null) return arrondi(a.prix_vente_manuel);
+        const d = devis.find(x => x.affaireId === a.id);
+        return d ? arrondi(montantsClient(d).totalHT) : null;
+    };
     return {
         client: { nom: client ? client.name : '' },
         moi: { nom: session.nom, email: session.email },
@@ -95,13 +109,18 @@ async function donneesEspace(session, { calculerSynthese }) {
             id: a.id, ref: a.name, description: a.description || '', statut: a.statut,
             livraison: a.date_livraison || null, livraisonClient: !!a.livraison_par_client,
             delai: a.delai || '',
+            debut: a.date_debut || null,
+            devisLe: a.statut === 'envoye' ? a.devis_le : null,
+            montantDevis: a.statut === 'envoye' ? montantDevis(a) : undefined,
             reponse: a.reponse_action || null,
             // la page devis existante (accepter / refuser), en attente de réponse
             lien: a.statut === 'envoye' && a.token ? '/client.html?t=' + encodeURIComponent(a.token) : null,
             commentaires: commentaires.filter(c => c.affaireId === a.id)
                 .map(c => ({ auteur: c.auteur, texte: c.texte, date: c.date }))
         })),
-        terminees: terminees.map(a => ({ ref: a.ref, description: a.description, fin: a.fin, montant: a.montant }))
+        terminees: terminees.map(a => ({ id: a.id, ref: a.ref, description: a.description, fin: a.fin, montant: a.montant })),
+        // les deux mois précédents (total des terminées), pour situer le mois en cours
+        historique: [{ recul: 2, total: somme(moins2) }, { recul: 1, total: somme(moins1) }]
     };
 }
 

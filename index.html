@@ -359,7 +359,8 @@ td.qte input:focus{border-color:var(--arc);background:var(--panel);outline:none;
 .syn-manuel-saisie input{width:130px;padding:6px 9px;border-radius:var(--r-sm);border:1px solid var(--line);background:var(--panel);color:var(--ink);font-family:var(--f-data);font-size:14px;font-weight:700;text-align:right;}
 .syn-manuel.actif .syn-manuel-saisie input{border-color:var(--m-bud-ink);color:var(--m-bud-ink);}
 .syn-manuel-saisie input:focus{outline:none;box-shadow:0 0 0 3px var(--arc-soft);}
-.syn-manuel-note{flex:1 1 220px;}
+.syn-manuel-saisie input::-webkit-inner-spin-button,.syn-manuel-saisie input::-webkit-outer-spin-button{-webkit-appearance:none;margin:0;}
+.syn-manuel-saisie input{-moz-appearance:textfield;appearance:textfield;}
 .si.prix.manuel{--c:var(--m-bud-ink);background:var(--m-bud-soft);border-color:var(--m-bud-ink);}
 .si.prix.manuel .si-val{color:var(--m-bud-ink);}
 /* commentaires du client */
@@ -1568,6 +1569,6 @@ html.intro-active,html.intro-active body{overflow:hidden;}
 </div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
-<script src="atelier.js?v=20261202-1"></script>
+<script src="atelier.js?v=20261202-2"></script>
 </body>
 </html>

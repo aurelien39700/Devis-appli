@@ -1700,16 +1700,12 @@
               + '<input type="number" step="0.05" min="1" value="' + c.coeff + '" data-coeff-regie></div>';
         const note = '<p class="syn-note">Achats et fournitures comptés à leur prix, sans marge.</p>';
         // le prix de vente HT fixé à la main : il remplace le calcul partout
-        const calcul = enChiffrage ? (c.manuel !== null ? c.prixChiffrageCalcule : c.prixDevis)
-            : (c.manuel !== null ? c.prixReelCalcule : c.prixReel);
         const manuelHtml = '<div class="syn-manuel' + (c.manuel !== null ? ' actif' : '') + '">'
             + '<label for="fPrixManuel">Prix de vente HT fixé à la main</label>'
-            + '<span class="syn-manuel-saisie"><input type="number" id="fPrixManuel" min="0" step="0.01" inputmode="decimal" placeholder="Calcul" value="'
+            + '<span class="syn-manuel-saisie"><input type="number" id="fPrixManuel" min="0" step="0.01" inputmode="decimal" value="'
             + (c.manuel !== null ? c.manuel : '') + '"><span>€</span></span>'
             + (c.manuel !== null ? '<button type="button" class="btn btn-sm" data-prix-auto>Revenir au calcul</button>' : '')
-            + '<span class="syn-manuel-note" id="fPrixCalcule">' + (c.manuel !== null
-                ? 'Remplace le calcul (' + eur(calcul) + ') partout, y compris chez le client.'
-                : 'Vide : le prix est calculé. Rempli, il remplace toujours le calcul.') + '</span></div>';
+            + '</div>';
 
         if (enChiffrage) {
             return '<div class="bloc"><div class="titre"><h2>Synthèse financière</h2></div><div class="syn">'

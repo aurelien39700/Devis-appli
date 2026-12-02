@@ -63,154 +63,179 @@
     }
     const sessionPerdue = () => versConnexion('Session expirée : reconnectez-vous.');
 
-    /* ═══════════════ l'espace ═══════════════ */
-    const STATUT = { en_cours: ['p-cours', 'En cours'], terminee: ['p-fini', 'Terminée'], envoye: ['p-devis', 'Devis à valider'] };
-    function statutHTML(x) {
-        if (x.statut === 'envoye') {
-            if (x.reponse === 'refuse') return '<span class="pill p-fini">Devis refusé</span>';
-            if (x.lien) return '<a class="pill p-devis" href="' + esc(x.lien) + '" target="_blank" rel="noopener">Devis à valider ›</a>';
-        }
-        const s = STATUT[x.statut] || ['p-fini', x.statut];
-        return '<span class="pill ' + s[0] + '">' + s[1] + '</span>';
-    }
-    // En cours : livraison estimée, jamais de prix. Sans date, le client indique la sienne.
+    /* ═══════════════ l'espace : une liste en trois groupes, la fiche à côté ═══════════════
+       À valider (la décision du client) → À l'atelier (sans prix) → Terminées du
+       mois : leur HT remplit le forfait, et la jauge sert de séparation à ce
+       groupe (un segment par affaire terminée, de la teinte de sa pastille). */
+    let choisie = null;     // 'v:id', 'a:id' ou 't:id'
+    let detail = false;     // au téléphone : la fiche remplace la liste
     const aujourdhuiIso = () => {
         const d = new Date();
         return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
     };
-    function livraisonHTML(x) {
-        if (x.statut === 'envoye') return x.delai ? 'Délai ' + esc(x.delai) : '—';
-        if (x.livraison) {
-            return '<span class="m">Livraison estimée </span>' + dateFr(x.livraison)
-                + (x.livraisonClient ? '<small class="votre">votre date</small>' : '');
-        }
-        return '<button type="button" class="lien-date" data-date="' + esc(x.id) + '">Indiquer une date</button>'
-            + '<form class="saisie-date" data-date-form="' + esc(x.id) + '" hidden>'
-            + '<input class="in" type="date" min="' + aujourdhuiIso() + '" aria-label="Date de livraison souhaitée pour ' + esc(x.ref) + '">'
-            + '<button type="submit" class="btn btn-arc btn-sm">OK</button></form>';
-    }
-    const nomAffaire = x => '<span class="ref">' + esc(x.ref) + '</span>'
-        + (x.description ? '<span class="desc">' + esc(x.description) + '</span>' : '');
-    // Une affaire en cours : nom, statut, livraison estimée, puis ses commentaires
     const quand = iso => new Date(iso).toLocaleString('fr-FR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
-    const affaireEnCours = x => '<li class="aff">'
-        + '<div class="aff-haut"><div class="aff-nom">' + nomAffaire(x) + '</div>'
-        + '<div class="aff-statut">' + statutHTML(x) + '</div>'
-        + '<div class="aff-liv"><span class="aff-lab">Livraison estimée</span>' + livraisonHTML(x) + '</div></div>'
-        + (x.commentaires.length ? '<ul class="coms">' + x.commentaires.map(c => '<li><span class="com-t">' + esc(c.auteur)
-            + ' · ' + quand(c.date) + '</span><p>' + esc(c.texte) + '</p></li>').join('') + '</ul>' : '')
-        + '<button type="button" class="lien-com" data-com="' + esc(x.id) + '">Laisser un commentaire</button>'
-        + '<form class="saisie-com" data-com-form="' + esc(x.id) + '" hidden>'
-        + '<textarea class="in" rows="3" maxlength="1000" aria-label="Commentaire sur ' + esc(x.ref)
-        + '" placeholder="Une précision, une question, une urgence : Somépré le lira sur l’affaire."></textarea>'
-        + '<div><button type="button" class="btn btn-sm" data-com-annule>Annuler</button>'
-        + '<button type="submit" class="btn btn-arc btn-sm">Envoyer</button></div></form>'
-        + '</li>';
-    const ligneTerminee = x => '<tr><td>' + nomAffaire(x) + '</td>'
-        + '<td class="liv"><span class="m">Terminée le </span>' + dateFr(x.fin) + '</td>'
-        + '<td class="num">' + eur(x.montant) + '</td></tr>';
+    const dateCourt = iso => versDate(iso).toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit' });
+    const teinte = i => 'color-mix(in srgb, var(--arc) ' + Math.max(30, 100 - i * 17) + '%, #fff)';
+    const cle = (g, x) => g + ':' + x.id;
+    const groupes = d => ({
+        v: d.enCours.filter(x => x.statut === 'envoye'),
+        a: d.enCours.filter(x => x.statut === 'en_cours'),
+        t: d.terminees
+    });
 
-    function jaugeHTML(d) {
+    function itemHTML(g, x, i) {
+        let info;
+        if (g === 'v') info = x.reponse === 'refuse' ? 'refusé' : (x.montantDevis != null ? eur(x.montantDevis) + ' HT' : '');
+        else if (g === 'a') info = x.livraison ? 'livraison ' + dateCourt(x.livraison) : '<b class="a-faire">date à indiquer</b>';
+        else info = eur(x.montant);
+        return '<button type="button" class="item" data-choix="' + esc(cle(g, x)) + '" aria-current="' + (cle(g, x) === choisie) + '">'
+            + '<span class="item-l"><span class="ref">' + (g === 't' ? '<i class="pastille" style="background:' + teinte(i) + '"></i>' : '')
+            + esc(x.ref) + '</span><small>' + info + '</small></span>'
+            + (x.description ? '<span class="desc">' + esc(x.description) + '</span>' : '')
+            + (g === 'a' && x.commentaires.length ? '<small class="item-com">' + x.commentaires.length + ' commentaire' + (x.commentaires.length > 1 ? 's' : '') + '</small>' : '')
+            + '</button>';
+    }
+
+    // L'en-tête du groupe des terminées : la jauge du forfait
+    function enteteForfait(d, liste) {
         const debut = versDate(d.mois);
-        const nomMois = debut.toLocaleDateString('fr-FR', { month: 'long', year: 'numeric' });
-        const suivant = new Date(debut.getFullYear(), debut.getMonth() + 1, 1).toLocaleDateString('fr-FR', { month: 'long' });
-        const situation = 'Situation au ' + new Date().toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit' });
         const f = d.forfait;
-        if (!f) {
-            return '<div class="j"><div class="j-l1"><span class="j-titre">Terminé en ' + nomMois + '</span></div>'
-                + '<div class="j-l2"><b class="j-val">' + eur(d.encours) + '</b><span class="j-sur">HT</span></div>'
-                + '<div class="j-l3"><span>' + situation + '</span></div></div>';
+        const tete = '<div class="g-h"><b>Terminées en ' + debut.toLocaleDateString('fr-FR', { month: 'long' }) + '</b>'
+            + '<span class="g-n">' + liste.length + '</span>'
+            + '<span class="g-somme"><b>' + eur(d.encours) + '</b>' + (f ? ' / ' + eur(f.montant) : '') + ' HT</span></div>';
+        if (!f) return tete + '<div class="barre"></div>';
+        const p = d.encours / f.montant;
+        const echelle = Math.max(f.montant, d.encours);   // en dépassement, la limite du forfait reste marquée
+        const segments = liste.map((x, i) => '<i data-seg="' + esc(cle('t', x)) + '" class="' + (cle('t', x) === choisie ? 'on' : '')
+            + '" style="--w:' + (x.montant / echelle * 100).toFixed(2) + '%;background:' + teinte(i) + '" title="' + esc(x.ref) + ' · ' + eur(x.montant) + '"></i>').join('');
+        const limite = d.encours > f.montant ? '<span class="limite" style="left:' + (f.montant / echelle * 100).toFixed(2) + '%"></span>' : '';
+        const histo = d.historique.map(h => new Date(debut.getFullYear(), debut.getMonth() - h.recul, 1)
+            .toLocaleDateString('fr-FR', { month: 'short' }) + ' ' + '<b' + (h.total > f.montant ? ' class="dep"' : '') + '>' + eur(h.total) + '</b>').join(' · ');
+        return tete
+            + '<div class="barre" role="meter" aria-label="Forfait utilisé" aria-valuemin="0" aria-valuemax="' + f.montant + '" aria-valuenow="' + d.encours + '">'
+            + segments + limite + '</div>'
+            + '<div class="g-pied"><span>' + Math.round(p * 100) + ' % du forfait de ' + eur(f.montant) + ' · '
+            + (p > 1 ? '<b class="dep">dépassement ' + eur(d.encours - f.montant) + '</b>' : 'reste ' + eur(f.montant - d.encours)) + '</span>'
+            + '<button type="button" class="lien" id="btnAjuster">Ajuster</button>'
+            + '<span class="histo">' + histo + '</span></div>';
+    }
+
+    function listeHTML(d) {
+        const G = groupes(d);
+        return [
+            ['v', 'À valider', 'votre décision', 'Aucun devis en attente'],
+            ['a', 'À l’atelier', 'sans prix', 'Rien à l’atelier pour le moment'],
+            ['t', '', '', 'Aucune affaire terminée ce mois-ci']
+        ].map(([g, titre, sous, vide]) => {
+            const l = G[g];
+            const tete = g === 't' ? enteteForfait(d, l)
+                : '<div class="g-h"><b>' + titre + '</b><span class="g-n">' + l.length + '</span><small>' + sous + '</small></div>';
+            return '<section class="groupe g-' + g + '">' + tete
+                + (l.length ? '<div class="items">' + l.map((x, i) => itemHTML(g, x, i)).join('') + '</div>' : '<p class="g-vide">' + vide + '</p>')
+                + '</section>';
+        }).join('');
+    }
+
+    const chronoHTML = etapes => '<ol class="chrono">' + etapes.map(e => '<li' + (e[2] ? ' class="futur"' : '') + '>' + e[0]
+        + (e[1] ? '<small>' + e[1] + '</small>' : '') + '</li>').join('') + '</ol>';
+
+    function ficheHTML(d) {
+        if (!choisie) return '<p class="charge">Aucune affaire pour le moment.</p>';
+        const [g, id] = choisie.split(':');
+        const x = groupes(d)[g].find(y => String(y.id) === id);
+        if (!x) return '';
+        const etiquette = { v: '<span class="pill p-devis">À valider</span>', a: '<span class="pill p-cours">À l’atelier</span>', t: '<span class="pill p-fini">Terminée</span>' };
+        let action, chrono, echanges = '';
+        if (g === 'v') {
+            const refuse = x.reponse === 'refuse';
+            action = '<div class="action' + (refuse ? ' t' : ' v') + '"><div><b>' + (refuse ? 'Devis refusé'
+                    : 'Devis à valider' + (x.montantDevis != null ? ' : ' + eur(x.montantDevis) + ' HT' : '')) + '</b>'
+                + '<small>' + (refuse ? 'Somépré a bien reçu votre réponse' : x.delai ? 'Délai ' + esc(x.delai) + ' après validation' : '') + '</small></div>'
+                + (x.lien && !refuse ? '<a class="btn btn-v" href="' + esc(x.lien) + '" target="_blank" rel="noopener">Voir et valider le devis</a>' : '') + '</div>';
+            chrono = [['Devis envoyé', x.devisLe ? dateFr(x.devisLe) : ''], ['Votre réponse', refuse ? 'refusé' : 'en attente', !refuse],
+                      ['À l’atelier', '', 1], ['Livraison', '', 1]];
+        } else if (g === 'a') {
+            action = x.livraison
+                ? '<div class="action a"><div><b>Livraison estimée le ' + dateFr(x.livraison) + '</b><small>'
+                    + (x.livraisonClient ? 'La date que vous avez indiquée' : 'Date prévue par Somépré') + '</small></div></div>'
+                : '<form class="action a" data-date-form="' + esc(x.id) + '"><div><b>Pas encore de date de livraison</b><small>Indiquez la date qui vous arrange</small></div>'
+                    + '<input class="in" type="date" min="' + aujourdhuiIso() + '" aria-label="Date de livraison souhaitée" required>'
+                    + '<button type="submit" class="btn btn-arc">Envoyer</button></form>';
+            chrono = [['Commande validée', x.debut ? dateFr(x.debut) : ''], ['À l’atelier', 'en cours'],
+                      ['Livraison', x.livraison ? dateFr(x.livraison) : 'date à fixer', 1]];
+            echanges = '<div class="echanges"><h3>Vos commentaires</h3>'
+                + (x.commentaires.length ? '<ul class="coms">' + x.commentaires.map(c => '<li><span class="com-t">' + esc(c.auteur) + ' · ' + quand(c.date)
+                    + '</span><p>' + esc(c.texte) + '</p></li>').join('') + '</ul>' : '')
+                + '<form class="saisie-com" data-com-form="' + esc(x.id) + '"><textarea class="in" rows="3" maxlength="1000" aria-label="Commentaire sur '
+                + esc(x.ref) + '" placeholder="Une précision, une question, une urgence…"></textarea>'
+                + '<div><button type="submit" class="btn btn-arc btn-sm">Envoyer</button></div></form></div>';
+        } else {
+            const f = d.forfait;
+            action = '<div class="action t"><div><b>Terminée le ' + dateFr(x.fin) + ' · ' + eur(x.montant) + ' HT</b><small>'
+                + (f ? Math.round(x.montant / f.montant * 100) + ' % de votre forfait du mois (surligné dans la jauge)' : 'Comptée dans le mois') + '</small></div></div>';
+            chrono = [['À l’atelier', ''], ['Terminée', dateFr(x.fin)]];
         }
-        const p = d.encours / f.montant, w = Math.min(100, p * 100).toFixed(1);
-        return '<div class="j' + (p > 1 ? ' over' : p >= 0.9 ? ' haut' : '') + '">'
-            + '<div class="j-l1"><span class="j-titre">Maintenance · ' + nomMois + '</span>'
-            + '<span class="j-forfait">Forfait ' + eur(f.montant) + ' HT / mois<button type="button" id="btnAjuster">Ajuster</button></span></div>'
-            + '<div class="j-l2"><b class="j-val">' + eur(d.encours) + '</b><span class="j-sur">HT sur ' + eur(f.montant) + '</span>'
-            + '<span class="j-reste">' + (p > 1 ? 'Dépassement ' + eur(d.encours - f.montant) : 'Reste ' + eur(f.montant - d.encours)) + '</span></div>'
-            + '<div class="j-barre" role="meter" aria-label="Part du forfait utilisée" aria-valuemin="0" aria-valuemax="' + f.montant
-            + '" aria-valuenow="' + d.encours + '"><i data-w="' + w + '"></i></div>'
-            + '<div class="j-l3"><span><b>' + Math.round(p * 100) + ' %</b> du forfait</span><span>' + situation
-            + ' · repart à zéro le 1<sup>er</sup> ' + suivant + '</span></div></div>';
+        return '<button type="button" class="retour" data-retour>‹ Toutes les affaires</button>'
+            + '<div class="fiche-t">' + etiquette[g] + '<h2>' + esc(x.ref) + '</h2>'
+            + (x.description ? '<p class="desc">' + esc(x.description) + '</p>' : '') + '</div>'
+            + action + chronoHTML(chrono) + echanges;
     }
 
     function rendreEspace(d) {
         $('#ecAv').textContent = initiales(d.moi.nom || d.moi.email);
         $('#ecNom').textContent = d.moi.nom || d.moi.email;
         $('#ecClient').textContent = d.client.nom;
-        const mois = versDate(d.mois).toLocaleDateString('fr-FR', { month: 'long' });
-        const n = d.enCours.length;
-        // trois compartiments : le forfait, ce qui est terminé (et compté), ce qui est en cours
-        $('#ecContenu').innerHTML = '<section class="bloc"><div class="bloc-eyebrow">Votre forfait</div>' + jaugeHTML(d) + '</section>'
-            + '<section class="bloc"><div class="bloc-h"><div><h2>Terminées en ' + mois + '</h2>'
-            + '<span>Elles remplissent votre forfait</span></div>'
-            + (d.terminees.length ? '<b class="bloc-total">' + eur(d.encours) + ' HT</b>' : '') + '</div>'
-            + (d.terminees.length
-                ? '<table class="t"><thead><tr><th>Affaire</th><th>Terminée le</th><th>Montant HT</th></tr></thead><tbody>'
-                    + d.terminees.map(ligneTerminee).join('') + '</tbody></table>'
-                : '<p class="vide">Aucune affaire terminée ce mois-ci.</p>')
-            + '</section>'
-            + '<section class="bloc"><div class="bloc-h"><div><h2>En cours</h2>'
-            + '<span>' + (n ? n + (n > 1 ? ' affaires' : ' affaire') + ' à l’atelier · sans prix' : 'Rien à l’atelier pour le moment')
-            + '</span></div></div>'
-            + (n ? '<ul class="affs">' + d.enCours.map(affaireEnCours).join('') + '</ul>' : '')
-            + '</section>';
-        const aj = $('#btnAjuster');
-        if (aj) aj.addEventListener('click', ouvrirForfait);
-        $$('[data-date]').forEach(b => b.addEventListener('click', () => {
-            const f = $('[data-date-form="' + b.dataset.date + '"]');
-            b.hidden = true;
-            f.hidden = false;
-            f.querySelector('input').focus();
-        }));
-        $$('[data-com]').forEach(b => b.addEventListener('click', () => {
-            const f = $('[data-com-form="' + b.dataset.com + '"]');
-            b.hidden = true;
-            f.hidden = false;
-            f.querySelector('textarea').focus();
-        }));
-        $$('[data-com-form]').forEach(f => {
-            f.querySelector('[data-com-annule]').addEventListener('click', () => {
-                f.hidden = true;
-                $('[data-com="' + f.dataset.comForm + '"]').hidden = false;
-            });
-            f.addEventListener('submit', async ev => {
-                ev.preventDefault();
-                const zone = f.querySelector('textarea'), texte = zone.value.trim();
-                if (!texte) { zone.focus(); return; }
-                const btn = f.querySelector('button[type="submit"]');
-                btn.disabled = true;
-                try {
-                    donnees = await api('/commentaire', 'POST', { affaireId: f.dataset.comForm, texte: texte });
-                    rendreEspace(donnees);
-                    $$('.j-barre i').forEach(i => { i.style.transition = 'none'; i.style.width = i.dataset.w + '%'; });
-                } catch (e) {
-                    btn.disabled = false;
-                    zone.setCustomValidity(message(e));
-                    zone.reportValidity();
-                    zone.addEventListener('input', () => zone.setCustomValidity(''), { once: true });
-                }
-            });
+        const G = groupes(d);
+        const toutes = ['v', 'a', 't'].flatMap(g => G[g].map(x => cle(g, x)));
+        if (!toutes.includes(choisie)) choisie = toutes[0] || null;
+        $('#ecContenu').innerHTML = '<div class="c-grille' + (detail ? ' detail' : '') + '">'
+            + '<nav class="liste" aria-label="Vos affaires">' + listeHTML(d) + '</nav>'
+            + '<section class="fiche bloc" aria-live="polite">' + ficheHTML(d) + '</section></div>';
+    }
+    // les segments de la jauge se posent (animés à l'arrivée dans l'espace)
+    function remplirJauge(sansAnimation) {
+        const poser = () => $$('.barre i').forEach(i => {
+            if (sansAnimation) i.style.transition = 'none';
+            i.style.width = i.style.getPropertyValue('--w');
         });
-        $$('[data-date-form]').forEach(f => f.addEventListener('submit', async ev => {
-            ev.preventDefault();
-            const champ = f.querySelector('input');
-            if (!champ.value) { champ.focus(); return; }
-            try {
-                donnees = await api('/livraison', 'PUT', { affaireId: f.dataset.dateForm, date: champ.value });
-                rendreEspace(donnees);
-                $$('.j-barre i').forEach(i => { i.style.transition = 'none'; i.style.width = i.dataset.w + '%'; });
-            } catch (e) {
-                champ.setCustomValidity(message(e));
-                champ.reportValidity();
-                champ.addEventListener('input', () => champ.setCustomValidity(''), { once: true });
-            }
-        }));
+        if (sansAnimation) poser();
+        else requestAnimationFrame(() => requestAnimationFrame(poser));
     }
-    // la barre se remplit une fois l'espace à l'écran
-    function remplirJauge() {
-        requestAnimationFrame(() => requestAnimationFrame(() =>
-            $$('.j-barre i').forEach(i => { i.style.width = i.dataset.w + '%'; })));
-    }
+    function rerendre() { rendreEspace(donnees); remplirJauge(true); }
+
+    // un seul jeu d'écouteurs pour tout le contenu de l'espace
+    $('#ecContenu').addEventListener('click', ev => {
+        const item = ev.target.closest('[data-choix]');
+        if (item) {
+            choisie = item.dataset.choix;
+            detail = true;
+            rerendre();
+            if (window.matchMedia('(max-width:860px)').matches) window.scrollTo(0, 0);
+            return;
+        }
+        if (ev.target.closest('[data-retour]')) { detail = false; rerendre(); return; }
+        if (ev.target.closest('#btnAjuster')) ouvrirForfait();
+    });
+    $('#ecContenu').addEventListener('submit', async ev => {
+        const f = ev.target;
+        ev.preventDefault();
+        const champ = f.querySelector('textarea, input');
+        const btn = f.querySelector('button[type="submit"]');
+        const valeur = champ.value.trim();
+        if (!valeur) { champ.focus(); return; }
+        btn.disabled = true;
+        try {
+            donnees = f.dataset.comForm
+                ? await api('/commentaire', 'POST', { affaireId: f.dataset.comForm, texte: valeur })
+                : await api('/livraison', 'PUT', { affaireId: f.dataset.dateForm, date: valeur });
+            rerendre();
+        } catch (e) {
+            btn.disabled = false;
+            champ.setCustomValidity(message(e));
+            champ.reportValidity();
+            champ.addEventListener('input', () => champ.setCustomValidity(''), { once: true });
+        }
+    });
     async function charger() {
         donnees = await api('/moi');
         rendreEspace(donnees);
