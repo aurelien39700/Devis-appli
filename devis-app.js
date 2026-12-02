@@ -14,7 +14,7 @@
                 console.log('✅ Postes chargés depuis le serveur:', postes.length, 'postes');
 
                 // Sauvegarder dans localStorage pour synchronisation
-                localStorage.setItem('devis_postes_bibliothèque', JSON.stringify(postes));
+                sessionStorage.setItem('devis_postes_bibliothèque', JSON.stringify(postes));
                 console.log('💾 Postes sauvegardés dans localStorage');
 
                 return postes;
@@ -26,7 +26,7 @@
 
         // Charger les postes depuis la bibliothèque synchronisée avec l'application principale
         function chargerPostesBibliotheque() {
-            const postesSync = localStorage.getItem('devis_postes_bibliothèque');
+            const postesSync = sessionStorage.getItem('devis_postes_bibliothèque');
             if (postesSync) {
                 try {
                     const postes = JSON.parse(postesSync);
@@ -64,7 +64,7 @@
 
         // Charger les machines depuis la bibliothèque synchronisée
         function chargerMachinesBibliotheque() {
-            const postesSync = localStorage.getItem('devis_postes_bibliothèque');
+            const postesSync = sessionStorage.getItem('devis_postes_bibliothèque');
             if (postesSync) {
                 try {
                     const postes = JSON.parse(postesSync);
@@ -596,7 +596,7 @@
                 // car ce sont des bibliothèques globales gérées par le serveur
             };
 
-            localStorage.setItem('devis_somepre', JSON.stringify(devisData));
+            sessionStorage.setItem('devis_somepre', JSON.stringify(devisData));
         }
 
         // Variables globales pour la bibliothèque
@@ -1140,14 +1140,14 @@
 
         function reinitialiser() {
             if (confirm('🔄 Voulez-vous vraiment réinitialiser tous les champs?')) {
-                localStorage.removeItem('devis_somepre');
+                sessionStorage.removeItem('devis_somepre');
                 location.reload();
             }
         }
 
         // Charger les données sauvegardées
         function chargerSauvegarde() {
-            const saved = localStorage.getItem('devis_somepre');
+            const saved = sessionStorage.getItem('devis_somepre');
             if (saved) {
                 const devisData = JSON.parse(saved);
                 document.getElementById('client').value = devisData.client || '';

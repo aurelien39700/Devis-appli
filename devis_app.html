@@ -746,8 +746,16 @@ table.cmp .total-row td.ecart.sous{color:var(--ok);}
 </div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
-<script src="devis-app.js?v=20260827-1"></script>
-<script src="devis-sync.js?v=20260827-1"></script>
+<script>
+// Les anciennes copies des données (ancienne interface, ancien éditeur) ne
+// restent plus dans le stockage permanent du navigateur : le devis vit sur le
+// serveur, le filet de secours est limité à l'onglet (sessionStorage).
+try { Object.keys(localStorage).forEach(function (k) {
+    if (/^(affaires_|devis_)/.test(k) || k === 'currentUser') localStorage.removeItem(k);
+}); } catch (e) { /* stockage indisponible */ }
+</script>
+<script src="devis-app.js?v=20261202-1"></script>
+<script src="devis-sync.js?v=20261202-1"></script>
 <script>
 /* Bascule de thème — seule ligne d'interface ajoutée ici. */
 (function () {

@@ -4,7 +4,7 @@
    Chargé APRÈS devis-app.js, dont il ne modifie aucune ligne.
 
    Sans paramètre ?affaire dans l'URL, ce fichier ne fait rien : le devis
-   fonctionne comme avant, dans le localStorage. L'ancienne interface
+   fonctionne comme avant, dans le sessionStorage. L'ancienne interface
    (v1.html / devis_v1.html) reste donc opérationnelle.
 
    Avec ?affaire=<id> :
@@ -74,7 +74,7 @@
     // écouteurs de champs passent tous par ici.
     window.sauvegarderAuto = function () {
         try {
-            localStorage.setItem('devis_affaire_' + AFFAIRE_ID, JSON.stringify(payload()));
+            sessionStorage.setItem('devis_affaire_' + AFFAIRE_ID, JSON.stringify(payload()));
         } catch (e) { /* stockage indisponible */ }
         enAttente = true;
         etat('Modifié...', 'encours');
@@ -126,7 +126,7 @@
         } catch (e) {
             // repli sur la copie locale de CE devis
             try {
-                const local = localStorage.getItem('devis_affaire_' + AFFAIRE_ID);
+                const local = sessionStorage.getItem('devis_affaire_' + AFFAIRE_ID);
                 if (local) {
                     const d = JSON.parse(local);
                     $('#client').value = d.client || '';

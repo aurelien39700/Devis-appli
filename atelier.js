@@ -3470,7 +3470,13 @@
     // illisible par le JavaScript). Rien sur l'identité n'est gardé dans le
     // navigateur ; l'ancienne copie (versions précédentes) est effacée.
     (async function init() {
-        try { localStorage.removeItem('atelier_utilisateur'); } catch (e) { /* sans stockage */ }
+        // aucune copie de données ni d'identité dans le stockage permanent du
+        // navigateur (anciennes interfaces : base entière, mots de passe compris)
+        try {
+            Object.keys(localStorage).forEach(k => {
+                if (/^(affaires_|devis_)/.test(k) || k === 'currentUser' || k === 'atelier_utilisateur') localStorage.removeItem(k);
+            });
+        } catch (e) { /* sans stockage */ }
         const [, session] = await Promise.all([
             preparerConnexion(),
             api('/moi').then(d => { codeParDefaut = !!d.codeParDefaut; return d.moi; }, err => err)

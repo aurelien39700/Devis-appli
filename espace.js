@@ -16,6 +16,13 @@
     const $$ = s => Array.from(document.querySelectorAll(s));
     const esc = s => String(s == null ? '' : s)
         .replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    // Rien de l'atelier ne doit traîner dans le stockage du navigateur (copies
+    // laissées par les anciennes interfaces sur le même site) : on efface.
+    try {
+        Object.keys(localStorage).forEach(k => {
+            if (/^(affaires_|devis_)/.test(k) || k === 'currentUser' || k === 'atelier_utilisateur') localStorage.removeItem(k);
+        });
+    } catch (e) { /* sans stockage */ }
     let donnees = null;   // ce que le serveur renvoie pour l'espace
     let introEnCours = null;
 
