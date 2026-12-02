@@ -15,6 +15,9 @@ const PORT = process.env.PORT || 10000;
 // Derrière le proxy HTTPS de Render : vraie adresse du visiteur (limitation
 // des essais) et cookies marqués Secure.
 app.set('trust proxy', 1);
+// Les chemins de l'API sont comparés à la lettre près : /api/ACCES-CLIENTS
+// ne retombe pas sur /api/acces-clients (les contrôles d'accès portent sur le chemin).
+app.set('case sensitive routing', true);
 
 // Middleware
 app.use(cors());

@@ -289,9 +289,12 @@ module.exports = function brancherEspace(app, { route, montantsClient, calculerS
     }));
 
     /* ═══════════════ Gestion › Accès clients (admin atelier) ═══════════════ */
-    // Le contrôle de session et du droit admin est fait par exigerAtelier.
+    // La session atelier est vérifiée par exigerAtelier ; le droit admin est
+    // revérifié ici, route par route (ne dépend pas d'une comparaison de chemin).
+    const exigerAdmin = (req, res, next) => (req.moi && req.moi.admin)
+        ? next() : res.status(403).json({ error: 'Réservé aux administrateurs' });
 
-    app.get('/api/acces-clients', route('Erreur de lecture', async (req, res) => {
+    app.get('/api/acces-clients', exigerAdmin, route('Erreur de lecture', async (req, res) => {
         const acces = await listeAcces();
         const ids = Array.from(new Set(acces.map(a => a.clientId)));
         const [terminees, { rows: clients }, debut] = await Promise.all([
@@ -310,7 +313,7 @@ module.exports = function brancherEspace(app, { route, montantsClient, calculerS
         res.json({ acces, forfaits, mois: debut });
     }));
 
-    app.post('/api/acces-clients', route('Erreur de création', async (req, res) => {
+    app.post('/api/acces-clients', exigerAdmin, route('Erreur de création', async (req, res) => {
         const email = String(req.body.email || '').trim();
         const nom = String(req.body.nom || '').trim().slice(0, 120);
         if (!emailValide(email)) return res.status(400).json({ error: 'Adresse e-mail invalide' });
@@ -328,7 +331,7 @@ module.exports = function brancherEspace(app, { route, montantsClient, calculerS
         res.json({ acces, lien: resultat.lien });
     }));
 
-    app.put('/api/acces-clients/:id', route('Erreur de mise à jour', async (req, res) => {
+    app.put('/api/acces-clients/:id', exigerAdmin, route('Erreur de mise à jour', async (req, res) => {
         const b = req.body;
         const { rows } = await db.query('SELECT * FROM acces_clients WHERE id = $1', [req.params.id]);
         const a = rows[0];
@@ -349,7 +352,7 @@ module.exports = function brancherEspace(app, { route, montantsClient, calculerS
         res.json({ acces: (await listeAcces()).find(x => x.id === a.id) });
     }));
 
-    app.post('/api/acces-clients/:id/lien', route('Erreur de création du lien', async (req, res) => {
+    app.post('/api/acces-clients/:id/lien', exigerAdmin, route('Erreur de création du lien', async (req, res) => {
         const { rows } = await db.query('SELECT id, mot_de_passe, etat FROM acces_clients WHERE id = $1', [req.params.id]);
         const a = rows[0];
         if (!a) return res.status(404).json({ error: 'Accès introuvable' });
@@ -357,13 +360,13 @@ module.exports = function brancherEspace(app, { route, montantsClient, calculerS
         res.json({ lien: await nouveauLien(db, a.id, !a.mot_de_passe) });
     }));
 
-    app.delete('/api/acces-clients/:id', route('Erreur de suppression', async (req, res) => {
+    app.delete('/api/acces-clients/:id', exigerAdmin, route('Erreur de suppression', async (req, res) => {
         await db.query('DELETE FROM acces_clients WHERE id = $1', [req.params.id]);
         res.json({ success: true });
     }));
 
     // Forfait mensuel d'un client, réglé par Somépré (vide ou 0 = pas de forfait)
-    app.put('/api/clients/:id/forfait', route('Erreur de mise à jour', async (req, res) => {
+    app.put('/api/clients/:id/forfait', exigerAdmin, route('Erreur de mise à jour', async (req, res) => {
         const brut = req.body.montant;
         const montant = brut === null || brut === '' || brut === undefined ? null : arrondi(brut);
         if (montant !== null && (montant < 0 || montant > MAX_FORFAIT)) return res.status(400).json({ error: 'Montant invalide' });

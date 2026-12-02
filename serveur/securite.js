@@ -175,7 +175,7 @@ const LIBRES = [/^\/connexion$/, /^\/deconnexion$/, /^\/moi$/, /^\/atelier\/noms
 const permisUtilisateur = req => /^\/entries(\/\d+)?$/.test(req.path)
     || (req.method === 'POST' && (req.path === '/affaires' || req.path === '/postes'));
 // Lecture réservée aux admins : les comptes de l'espace client
-const lectureAdmin = req => /^\/acces-clients/.test(req.path);
+const lectureAdmin = req => /^\/acces-clients/i.test(req.path);
 
 function exigerAtelier() {
     return async (req, res, next) => {
