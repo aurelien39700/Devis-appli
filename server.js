@@ -765,6 +765,13 @@ app.post('/api/public/devis/:token/repondre', route('Erreur d\'enregistrement', 
         } else {
             console.log('❌ Devis refusé par le client - affaire ' + d.name);
         }
+        // signalé à l'atelier (cloche, alerte) : le client a répondu au devis
+        const { rows: [cl] } = await c.query(
+            'SELECT c.name FROM affaires a LEFT JOIN clients c ON c.id = a.client_id WHERE a.id = $1', [d.affaire_id]);
+        await c.query(
+            `INSERT INTO notifications (type, affaire_id, auteur, texte) VALUES ('devis', $1, $2, $3)`,
+            [d.affaire_id, (cl && cl.name) || 'Le client',
+             reponse.action + (reponse.motif ? ' : ' + reponse.motif : '')]);
         return { code: 200, body: { success: true, reponse } };
     });
     res.status(resultat.code).json(resultat.body);

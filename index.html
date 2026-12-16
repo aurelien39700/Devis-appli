@@ -955,6 +955,29 @@ html.theme-fondu,html.theme-fondu *,html.theme-fondu *::before,html.theme-fondu 
 .an-x{flex:none;border:none;background:none;color:var(--ink-dim);font-size:22px;line-height:1;cursor:pointer;padding:2px 6px;}
 .liv-client{margin-left:6px;padding:1px 6px;border-radius:4px;background:var(--m-bud-soft);color:var(--m-bud-ink);font-size:9.5px;letter-spacing:.06em;}
 @media (prefers-reduced-motion: reduce){.cloche.a-lire,.alerte-notif.entre{animation:none;}}
+/* échanges avec le client (fiche) et demande de date */
+.fil-at{display:flex;flex-direction:column;gap:8px;margin-bottom:12px;}
+.msg-at{max-width:82%;padding:9px 12px;border-radius:var(--r-lg);border:1px solid var(--line-soft);background:var(--panel-2);}
+.msg-at.eux{align-self:flex-start;border-bottom-left-radius:4px;}
+.msg-at.nous{align-self:flex-end;background:var(--arc-soft);border-color:var(--arc-line);border-bottom-right-radius:4px;}
+.msg-at.neuf{box-shadow:0 0 0 2px var(--arc);}
+.msg-at p{margin:4px 0 0;font-size:14px;white-space:pre-wrap;overflow-wrap:anywhere;}
+.msg-nonlu{font-size:11px;color:var(--ink-dim);font-style:italic;}
+.repondre{display:flex;gap:8px;align-items:flex-end;}
+.repondre textarea{flex:1;min-height:44px;padding:9px 11px;border-radius:var(--r-md);border:1px solid var(--line);background:var(--panel-2);color:var(--ink);font:inherit;font-size:14px;resize:vertical;}
+.repondre textarea:focus{outline:none;border-color:var(--arc);box-shadow:0 0 0 3px var(--arc-soft);}
+.demande-liv{margin:0 0 14px;padding:12px 14px;border-radius:var(--r-lg);border:2px solid var(--m-bud-ink);background:var(--m-bud-soft);display:flex;flex-direction:column;gap:10px;}
+.demande-t{display:flex;flex-wrap:wrap;gap:4px 10px;align-items:baseline;}
+.demande-t b{font-family:var(--f-display);font-size:15px;color:var(--ink);}
+.demande-t span{font-size:12.5px;color:var(--ink-dim);}
+.demande-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center;}
+.demande-contre{display:inline-flex;gap:6px;align-items:center;margin-left:auto;}
+.demande-contre input,.demande-mot{padding:7px 9px;border-radius:var(--r-md);border:1px solid var(--line);background:var(--panel);color:var(--ink);font:inherit;font-size:13.5px;}
+.pn-type.devis{background:var(--ok-soft);color:var(--ok);}
+.pn-type.refus{background:var(--stop-soft);color:var(--stop);}
+.alerte-notif.refus{border-color:var(--stop);}
+.alerte-notif.refus .an-ico{background:var(--stop);}
+.alerte-notif.devis{border-color:var(--ok);}
 /* commentaires clients : pastille du menu, bandeau de la liste, suppression */
 .nav-com{font-family:var(--f-data);font-size:10.5px;font-weight:700;padding:1px 7px;border-radius:20px;background:var(--arc);color:var(--on-arc);margin-left:4px;}
 .nav-com[hidden]{display:none;}
@@ -1638,6 +1661,6 @@ html.intro-active,html.intro-active body{overflow:hidden;}
 </div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
-<script src="atelier.js?v=20261202-7"></script>
+<script src="atelier.js?v=20261216-1"></script>
 </body>
 </html>

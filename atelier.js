@@ -196,9 +196,15 @@
     const TITRE_PAGE = document.title;
     const dateFrNotif = iso => versDate(iso).toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit', year: 'numeric' });
     const quandNotif = iso => new Date(iso).toLocaleString('fr-FR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+    const devisRefuse = n => n.type === 'devis' && /^refuse/.test(n.texte);
     const resumeNotif = n => n.type === 'livraison'
-        ? n.auteur + ' a indiqué une livraison le ' + dateFrNotif(n.texte)
-        : n.auteur + ' : « ' + n.texte + ' »';
+        ? n.auteur + ' demande une livraison le ' + dateFrNotif(n.texte)
+        : n.type === 'devis'
+            ? n.auteur + (devisRefuse(n) ? ' a refusé le devis' : ' a accepté le devis')
+                + (n.texte.includes(' : ') ? ' : « ' + n.texte.slice(n.texte.indexOf(' : ') + 3) + ' »' : '')
+            : n.auteur + ' : « ' + n.texte + ' »';
+    const titreNotif = n => n.type === 'livraison' ? 'Demande de date de livraison'
+        : n.type === 'devis' ? (devisRefuse(n) ? 'Devis refusé' : 'Devis accepté') : 'Nouveau message';
 
     async function chargerNotifs() {
         if (!etat.moi || !estAdmin()) return;
@@ -232,10 +238,10 @@
     function alerterNouveautes(neuves, auDemarrage) {
         const n = neuves[0], plusieurs = neuves.length > 1;
         const titre = plusieurs ? neuves.length + ' nouveautés de vos clients'
-            : (n.type === 'livraison' ? 'Date de livraison indiquée' : 'Nouveau commentaire') + ' · ' + n.affaire;
+            : titreNotif(n) + ' · ' + n.affaire;
         const detail = plusieurs ? Array.from(new Set(neuves.map(x => x.affaire))).join(', ') : resumeNotif(n);
         const zone = $('#alerteNotif');
-        zone.className = 'alerte-notif ' + (plusieurs ? 'commentaire' : n.type);
+        zone.className = 'alerte-notif ' + (plusieurs ? 'commentaire' : devisRefuse(n) ? 'refus' : n.type);
         zone.innerHTML = '<svg class="an-ico" viewBox="0 0 24 24"><path d="M6 16V11a6 6 0 1 1 12 0v5l1.5 2h-15z"/><path d="M10 20.5a2 2 0 0 0 4 0"/></svg>'
             + '<div class="an-t"><b>' + esc(titre) + '</b><span>' + esc(detail) + '</span></div>'
             + (plusieurs ? '<button type="button" class="btn btn-arc btn-sm" data-an-liste>Voir</button>'
@@ -259,7 +265,7 @@
             + (etat.notifs.nonLues ? '<button type="button" class="pn-lien" data-pn-tout>Tout marquer lu</button>' : '') + '</div>'
             + (demande ? '<button type="button" class="pn-activer" data-pn-activer>Être aussi prévenu par le navigateur</button>' : '')
             + (L.length ? '<ul class="pn-liste">' + L.map(n => '<li><button type="button" class="pn-item' + (n.lu ? '' : ' neuf') + '" data-pn-affaire="' + attr(n.affaireId) + '">'
-                + '<span class="pn-l1"><span class="pn-type ' + n.type + '">' + (n.type === 'livraison' ? 'Livraison' : 'Commentaire') + '</span>'
+                + '<span class="pn-l1"><span class="pn-type ' + n.type + (devisRefuse(n) ? ' refus' : '') + '">' + ({ livraison: 'Livraison', devis: devisRefuse(n) ? 'Devis refusé' : 'Devis accepté' }[n.type] || 'Message') + '</span>'
                 + '<b>' + esc(n.affaire) + '</b><small>' + esc(n.client) + '</small><span class="pn-quand">' + quandNotif(n.date) + '</span></span>'
                 + '<span class="pn-txt">' + esc(resumeNotif(n)) + '</span></button></li>').join('') + '</ul>'
                 : '<p class="pn-vide">Aucune nouveauté pour le moment.</p>');
@@ -1745,15 +1751,40 @@
     }
 
     /* ── commentaires laissés par le client depuis son espace ── */
+    /* ── échanges avec le client (espace client), dans les deux sens ── */
+    const clientAUnAcces = a => (etat.accesClients.acces || []).some(x => x.clientId === a.clientId);
     function commentairesHtml(a) {
         const liste = etat.commentaires.filter(x => x.affaireId === a.id);
-        if (!liste.length) return '';
-        return '<div class="bloc"><div class="titre"><h2>Commentaires du client</h2></div><div class="coms">'
-            + liste.slice().reverse().map(x => '<div class="com' + (x.lu ? '' : ' neuf') + '"><div class="com-t"><b>' + esc(x.auteur)
-                + '</b><span>' + new Date(x.date).toLocaleString('fr-FR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' })
-                + '</span>' + (x.lu ? '' : '<span class="com-neuf">nouveau</span>')
-                + (estAdmin() ? '<button type="button" class="com-suppr" data-suppr-com="' + attr(x.id) + '">Supprimer</button>' : '') + '</div><p>' + esc(x.texte) + '</p></div>').join('')
-            + '</div></div>';
+        if (!liste.length && !(estAdmin() && clientAUnAcces(a))) return '';
+        const quand = iso => new Date(iso).toLocaleString('fr-FR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+        return '<div class="bloc"><div class="titre"><h2>Échanges avec le client</h2></div>'
+            + (liste.length ? '<div class="fil-at">' + liste.map(x => '<div class="msg-at ' + (x.deSomepre ? 'nous' : 'eux') + (x.lu ? '' : ' neuf') + '">'
+                + '<div class="com-t"><b>' + esc(x.deSomepre ? 'Somépré · ' + x.auteur : x.auteur) + '</b><span>' + quand(x.date) + '</span>'
+                + (x.lu ? '' : '<span class="com-neuf">nouveau</span>')
+                + (x.deSomepre && !x.luClient ? '<span class="msg-nonlu">pas encore lu par le client</span>' : '')
+                + (estAdmin() ? '<button type="button" class="com-suppr" data-suppr-com="' + attr(x.id) + '">Supprimer</button>' : '') + '</div>'
+                + '<p>' + esc(x.texte) + '</p></div>').join('') + '</div>' : '<p class="liv-aide">Aucun échange pour le moment.</p>')
+            + (estAdmin() ? '<form class="repondre" id="formRepondre"><textarea id="repTexte" rows="2" maxlength="1000" placeholder="Répondre au client…" aria-label="Répondre au client"></textarea>'
+                + '<button type="submit" class="btn btn-arc btn-sm">Envoyer</button></form>' : '')
+            + '</div>';
+    }
+    // la demande de date du client, à confirmer, refuser ou contre-proposer
+    function demandeHtml(a) {
+        if (!a.livraisonDemandee) return '';
+        const le = a.livraisonDemandeLe ? ' (demandée le ' + new Date(a.livraisonDemandeLe).toLocaleDateString('fr-FR') + ')' : '';
+        if (a.livraisonDemandeEtat !== 'attente') {
+            const lib = { confirmee: 'confirmée', refusee: 'refusée', contre: 'contre-proposition envoyée' }[a.livraisonDemandeEtat] || '';
+            return '<p class="liv-aide">Demande du client : livraison le <b>' + dateLongue(a.livraisonDemandee) + '</b> · ' + lib + '.</p>';
+        }
+        return '<div class="demande-liv"><div class="demande-t"><b>Le client demande une livraison le ' + dateLongue(a.livraisonDemandee) + '</b><span>' + esc(le) + '</span></div>'
+            + '<div class="demande-actions">'
+            + (estAdmin() ? '<button type="button" class="btn btn-arc btn-sm" data-liv-rep="confirmer">Confirmer</button>'
+                + '<button type="button" class="btn btn-sm btn-danger" data-liv-rep="refuser">Refuser</button>'
+                + '<span class="demande-contre"><input type="date" id="livContre" min="' + versIso(aujourdhui()) + '" aria-label="Date proposée">'
+                + '<button type="button" class="btn btn-sm" data-liv-rep="contre">Proposer cette date</button></span>' : '')
+            + '</div>'
+            + (estAdmin() ? '<input type="text" id="livMot" class="demande-mot" maxlength="500" placeholder="Un mot pour le client (facultatif)">' : '')
+            + '</div>';
     }
     function marquerCommentairesLus(a) {
         const nonLus = etat.commentaires.filter(x => x.affaireId === a.id && !x.lu);
@@ -1783,6 +1814,40 @@
                 toast('Commentaire supprimé');
             } catch (err) { toast(err.message, true); }
         }));
+        // répondre au client : le message part dans son espace
+        const rep = document.getElementById('formRepondre');
+        if (rep) rep.addEventListener('submit', async ev => {
+            ev.preventDefault();
+            const texte = $('#repTexte').value.trim();
+            if (!texte) return;
+            const bouton = rep.querySelector('button');
+            bouton.disabled = true;
+            try {
+                const r = await api('/affaires/' + a.id + '/messages', 'POST', { texte: texte });
+                etat.commentaires = etat.commentaires.filter(x => x.affaireId !== a.id).concat(r.commentaires);
+                majBadgeAffaires();
+                rendreFiche();
+                toast('Message envoyé au client');
+            } catch (err) { bouton.disabled = false; toast(err.message, true); }
+        });
+        // réponse à la demande de date du client
+        $$('#ficheContenu [data-liv-rep]').forEach(b => b.addEventListener('click', async () => {
+            const decision = b.dataset.livRep, corps = { decision: decision, message: ($('#livMot') || {}).value || '' };
+            if (decision === 'contre') {
+                corps.date = $('#livContre').value;
+                if (!corps.date) { toast('Choisissez la date à proposer', true); $('#livContre').focus(); return; }
+            }
+            b.disabled = true;
+            try {
+                const r = await api('/affaires/' + a.id + '/livraison-reponse', 'POST', corps);
+                Object.assign(a, { livraisonDemandeEtat: r.affaire.livraisonDemandeEtat, dateLivraison: r.affaire.dateLivraison,
+                    livraisonParClient: r.affaire.livraisonParClient });
+                await chargerTout();
+                await chargerNotifs();
+                rendreFiche();
+                toast({ confirmer: 'Date confirmée au client', refuser: 'Demande refusée : le client est prévenu', contre: 'Date proposée au client' }[decision]);
+            } catch (err) { b.disabled = false; toast(err.message, true); }
+        }));
     }
 
     /* ── bloc Livraison de la fiche : calendrier, raccourcis, suivi, avancement ── */
@@ -1810,6 +1875,7 @@
         const raccourci = sem => { const dt = new Date(depuisDebut); dt.setDate(dt.getDate() + sem * 7); return versIso(dt); };
         return '<div class="bloc livraison"><div class="titre"><h2>Livraison</h2>'
             + (e && stade !== 'brouillon' && stade !== 'envoye' && !fini ? pastilleEcheance(a, false) : '') + '</div>'
+            + demandeHtml(a)
             + (d && d.delai && !a.dateLivraison ? '<p class="liv-aide">Délai annoncé au devis : <b>' + esc(d.delai) + '</b>. '
                 + (stade === 'en_cours' ? 'Choisissez la date promise au client.' : 'La date sera posée au démarrage de l\'affaire.') + '</p>' : '')
             + '<div class="liv-champs">'
@@ -2415,71 +2481,140 @@
     });
 
     /* ═══════════════ PDF récapitulatif d'une affaire ═══════════════ */
+    // Récapitulatif PDF de l'affaire, aligné sur la synthèse financière de la
+    // fiche : coût des heures, coefficient, achats, prix de vente (calculé ou
+    // fixé à la main), marge ; puis le détail par poste, les achats et les saisies.
     function genererPdfAffaire(a) {
         if (!window.jspdf || !window.jspdf.jsPDF) {
             toast('Génération PDF indisponible (bibliothèque non chargée)', true);
             return;
         }
         const client = etat.clients.find(x => x.id === a.clientId);
+        const d = etat.devisLocal;
+        const s = etat.syntheseLocale || { postes: [], totaux: {} };
+        const c = calcPrixFiche(a, d);
         const saisies = etat.entries.filter(e => e.affaireId === a.id);
-        if (!saisies.length) { toast('Aucune saisie sur cette affaire', true); return; }
-
-        const parPoste = {};
-        let total = 0;
-        saisies.forEach(e => {
-            const p = etat.postes.find(x => x.id === e.posteId);
-            const nom = p ? p.name : 'Inconnu';
-            parPoste[nom] = (parPoste[nom] || 0) + (parseFloat(e.hours) || 0);
-            total += parseFloat(e.hours) || 0;
+        const achats = (etat.achatsReelsLocal || []).filter(x => x && (x.nom || parseFloat(x.prixUnit)));
+        const n2 = v => (v || 0).toFixed(2).replace('.', ',').replace(/\B(?=(\d{3})+(?!\d)(?=,))/g, ' ');
+        const euro = v => n2(v) + ' EUR';
+        // taux de chaque poste : celui du devis pour un poste chiffré, sinon celui du poste
+        const tauxDevis = {};
+        if (d && d.data) (d.data.travail || []).concat(d.data.machine || []).forEach(l => {
+            if (tauxDevis[l.nom] === undefined) tauxDevis[l.nom] = parseFloat(l.taux) || 0;
         });
+        const postes = (s.postes || []).filter(p => p.reelHeures > 0).map(p => {
+            const taux = tauxDevis[p.nom] !== undefined ? tauxDevis[p.nom] : p.reelTaux;
+            return { nom: p.nom, heures: p.reelHeures, taux: taux, montant: p.reelHeures * taux };
+        });
+        const coutHeures = postes.reduce((t, p) => t + p.montant, 0);
+        const heures = postes.reduce((t, p) => t + p.heures, 0);
+        const prixCalcule = c.manuel !== null ? c.prixReelCalcule : c.prixReel;
+        const prixRetenu = c.manuel !== null ? c.manuel : c.prixReel;
+        const devisChiffre = d && (budgetDevis(d) > 0 || montantsDevis(d).achats > 0);
 
         const doc = new window.jspdf.jsPDF();
-        doc.setFontSize(20);
-        doc.setTextColor(10, 95, 192);
-        doc.text('RÉCAPITULATIF D\'AFFAIRE', 105, 20, { align: 'center' });
-        doc.setFontSize(11);
-        doc.setTextColor(0, 0, 0);
-        doc.text('Date : ' + new Date().toLocaleDateString('fr-FR'), 20, 32);
-        doc.text('Client : ' + (client ? client.name : 'Inconnu'), 20, 40);
-        doc.text('Affaire : ' + a.name, 20, 47);
+        const BLEU = [10, 95, 192], GRIS = [94, 105, 116], ENCRE = [16, 22, 28];
+        let y = 0;
+        const saut = h => { if (y + h > 280) { doc.addPage(); y = 20; } };
+        const titre = t => {
+            saut(16); y += 6;
+            doc.setFont('helvetica', 'bold'); doc.setFontSize(12); doc.setTextColor(...BLEU);
+            doc.text(t.toUpperCase(), 20, y);
+            doc.setDrawColor(...BLEU); doc.setLineWidth(0.4); doc.line(20, y + 2, 190, y + 2);
+            y += 9;
+        };
+        const ligne = (lib, val, gras, fond) => {
+            saut(8);
+            if (fond) { doc.setFillColor(232, 240, 251); doc.rect(20, y - 5, 170, 8, 'F'); }
+            doc.setFont('helvetica', gras ? 'bold' : 'normal'); doc.setFontSize(10.5); doc.setTextColor(...ENCRE);
+            doc.text(lib, 23, y);
+            doc.text(val, 187, y, { align: 'right' });
+            y += 7.5;
+        };
+        const tableau = (entetes, lignes, alignes) => {
+            const x = [23, 95, 125, 155, 187].slice(0, entetes.length);
+            const pose = (cells, gras, couleur) => {
+                saut(7);
+                doc.setFont('helvetica', gras ? 'bold' : 'normal'); doc.setFontSize(9.5); doc.setTextColor(...couleur);
+                cells.forEach((t, i) => {
+                    const droite = alignes[i] === 'd';
+                    const xi = droite ? (i === cells.length - 1 ? 187 : x[i + 1] - 4) : x[i];
+                    doc.text(String(t), xi, y, droite ? { align: 'right' } : undefined);
+                });
+                y += 6.5;
+            };
+            pose(entetes, true, GRIS);
+            lignes.forEach(l => pose(l, false, ENCRE));
+        };
+
+        // en-tête
+        doc.setFillColor(...BLEU); doc.rect(0, 0, 210, 30, 'F');
+        doc.setFont('helvetica', 'bold'); doc.setFontSize(18); doc.setTextColor(255, 255, 255);
+        doc.text('Récapitulatif d\'affaire', 20, 18);
+        doc.setFont('helvetica', 'normal'); doc.setFontSize(10);
+        doc.text((etat.entreprise.nom || 'Somépré') + ' · ' + new Date().toLocaleDateString('fr-FR'), 190, 18, { align: 'right' });
+        y = 42;
+        doc.setTextColor(...ENCRE); doc.setFont('helvetica', 'bold'); doc.setFontSize(15);
+        doc.text(String(a.name), 20, y);
+        doc.setFont('helvetica', 'normal'); doc.setFontSize(10.5); doc.setTextColor(...GRIS);
+        y += 7;
+        doc.text((client ? client.name : 'Sans client') + ' · ' + (NOMS_STADE[stadeDe(a)] || ''), 20, y);
         if (a.description) {
-            doc.text(doc.splitTextToSize('Description : ' + a.description, 170), 20, 54);
+            y += 6;
+            const l = doc.splitTextToSize(a.description, 170);
+            doc.text(l, 20, y);
+            y += (l.length - 1) * 5;
+        }
+        y += 4;
+        const dates = [['Démarrage', a.dateDebut], ['Livraison', a.dateLivraison], ['Terminée', a.termineeLe && String(a.termineeLe).slice(0, 10)]]
+            .filter(x => x[1]).map(x => x[0] + ' : ' + versDate(x[1]).toLocaleDateString('fr-FR')).join('     ');
+        if (dates) { y += 2; doc.text(dates, 20, y); y += 2; }
+
+        // synthèse financière, comme sur la fiche
+        titre('Synthèse financière');
+        ligne('Heures pointées', h1(heures) + ' h');
+        ligne('Main-d\'œuvre au coût (heures x taux)', euro(coutHeures));
+        ligne('Coefficient de marge sur les heures', String(c.coeff).replace('.', ','));
+        ligne('Main-d\'œuvre vendue (marge comprise)', euro(c.manuel !== null ? (c.prixReelCalcule - c.reelAchats) : c.reelHeures));
+        ligne('Achats & fournitures (sans marge)', euro(c.reelAchats));
+        if (c.manuel !== null) {
+            ligne('Prix de vente HT calculé', euro(prixCalcule));
+            ligne('Prix de vente HT fixé à la main', euro(c.manuel));
+        }
+        ligne('PRIX DE VENTE HT', euro(prixRetenu), true, true);
+        ligne('Marge (prix de vente - heures au coût - achats)', euro(prixRetenu - coutHeures - c.reelAchats), true);
+        if (devisChiffre) {
+            const ecart = prixRetenu - c.prixDevis;
+            ligne('Devis initial HT', euro(c.prixDevis));
+            ligne('Écart au devis', (ecart > 0 ? '+' : '') + euro(ecart) + (c.prixDevis > 0 ? ' (' + (ecart > 0 ? '+' : '') + Math.round(ecart / c.prixDevis * 100) + ' %)' : ''));
         }
 
-        let y = a.description ? 68 : 60;
-        doc.setFontSize(14);
-        doc.setTextColor(10, 95, 192);
-        doc.text('HEURES PAR POSTE', 20, y);
-        y += 9;
-        doc.setFontSize(11);
-        doc.setTextColor(0, 0, 0);
-        Object.keys(parPoste).forEach(nom => {
-            doc.text(nom + ' : ' + parPoste[nom].toFixed(1) + ' h', 25, y);
-            y += 7;
-        });
-        y += 4;
-        doc.setFontSize(14);
-        doc.setTextColor(10, 95, 192);
-        doc.text('TOTAL : ' + total.toFixed(1) + ' heures', 20, y);
-
-        y += 13;
-        doc.text('DÉTAIL DES SAISIES', 20, y);
-        y += 9;
-        doc.setFontSize(10);
-        doc.setTextColor(0, 0, 0);
-        saisies.slice().sort((x, z) => String(x.date).localeCompare(String(z.date)))
-            .forEach((e, i) => {
-                if (y > 272) { doc.addPage(); y = 20; }
+        if (postes.length) {
+            titre('Heures par poste');
+            tableau(['Poste', 'Heures', 'Taux', 'Montant au coût'], postes.map(p => [p.nom, h1(p.heures) + ' h', n2(p.taux), n2(p.montant)])
+                .concat([['Total', h1(heures) + ' h', '', n2(coutHeures)]]), ['g', 'd', 'd', 'd']);
+        }
+        if (achats.length) {
+            titre('Achats & fournitures réels');
+            tableau(['Libellé', 'Fournisseur', 'Qté x PU', 'Total'], achats.map(x => [String(x.nom || '').slice(0, 38), String(x.fournisseur || '').slice(0, 18),
+                (parseFloat(x.quantite) || 0) + ' x ' + n2(parseFloat(x.prixUnit) || 0), n2((parseFloat(x.quantite) || 0) * (parseFloat(x.prixUnit) || 0))])
+                .concat([['Total', '', '', n2(c.reelAchats)]]), ['g', 'g', 'd', 'd']);
+        }
+        if (saisies.length) {
+            titre('Détail des saisies');
+            tableau(['Date', 'Poste', 'Personne', 'Heures'], saisies.slice().sort((x, z) => String(x.date).localeCompare(String(z.date))).map(e => {
                 const p = etat.postes.find(x => x.id === e.posteId);
-                doc.text((i + 1) + '. ' + new Date(e.date).toLocaleDateString('fr-FR')
-                    + ' - ' + (p ? p.name : 'Inconnu') + ' : '
-                    + (parseFloat(e.hours) || 0) + ' h'
-                    + (e.enteredBy ? '   (' + e.enteredBy + ')' : ''), 25, y);
-                y += 6;
-            });
+                return [new Date(e.date).toLocaleDateString('fr-FR'), p ? p.name : 'Inconnu', e.enteredBy || '', h1(parseFloat(e.hours) || 0) + ' h'];
+            }), ['g', 'g', 'g', 'd']);
+        }
 
-        doc.save('Affaire_' + String(a.name).replace(/[^a-z0-9]/gi, '_') + '_'
-            + new Date().toISOString().split('T')[0] + '.pdf');
+        const pages = doc.getNumberOfPages();
+        for (let i = 1; i <= pages; i++) {
+            doc.setPage(i);
+            doc.setFont('helvetica', 'normal'); doc.setFontSize(8.5); doc.setTextColor(...GRIS);
+            doc.text(a.name + ' · page ' + i + '/' + pages, 190, 290, { align: 'right' });
+        }
+        doc.save('Affaire_' + String(a.name).replace(/[^a-z0-9]/gi, '_') + '_' + new Date().toISOString().split('T')[0] + '.pdf');
         toast('PDF généré');
     }
 

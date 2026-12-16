@@ -35,7 +35,11 @@ const affaireApi = r => sansNull({
     prixManuel: r.prix_vente_manuel,
     livraisonParClient: !!r.livraison_par_client,
     // fin de l'affaire (passage en « terminée »), absente sinon
-    termineeLe: r.terminee_le
+    termineeLe: r.terminee_le,
+    // demande de date de livraison du client et réponse de Somépré
+    livraisonDemandee: r.livraison_demandee,
+    livraisonDemandeEtat: r.livraison_demande_etat,
+    livraisonDemandeLe: r.livraison_demande_le
 });
 
 const entryApi = r => ({
@@ -255,8 +259,9 @@ async function userIdParNom(client, nom) {
 // Commentaires des clients (espace client), du plus ancien au plus récent
 async function listCommentaires(where = '', params = []) {
     const { rows } = await query(
-        `SELECT id, affaire_id, acces_id, auteur, texte, lu, cree_le FROM affaire_commentaires ${where} ORDER BY cree_le, id`, params);
-    return rows.map(r => ({ id: r.id, affaireId: r.affaire_id, accesId: r.acces_id, auteur: r.auteur, texte: r.texte, lu: r.lu, date: r.cree_le }));
+        `SELECT id, affaire_id, acces_id, auteur, texte, lu, de_somepre, lu_client, cree_le FROM affaire_commentaires ${where} ORDER BY cree_le, id`, params);
+    return rows.map(r => ({ id: r.id, affaireId: r.affaire_id, accesId: r.acces_id, auteur: r.auteur, texte: r.texte, lu: r.lu,
+        deSomepre: r.de_somepre, luClient: r.lu_client, date: r.cree_le }));
 }
 
 module.exports = {

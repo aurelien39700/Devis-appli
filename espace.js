@@ -72,53 +72,74 @@
 
     /* ═══════════════ l'espace : une liste en trois groupes, la fiche à côté ═══════════════
        À valider (la décision du client) → À l'atelier (sans prix) → Terminées du
-       mois : leur HT remplit le forfait, et la jauge sert de séparation à ce
-       groupe (un segment par affaire terminée, de la teinte de sa pastille). */
+       mois choisi (leur HT remplit le forfait). En haut, la jauge du mois et les
+       mois de l'année en cours. Les échanges avec Somépré vont dans les deux sens. */
     let choisie = null;     // 'v:id', 'a:id' ou 't:id'
     let detail = false;     // au téléphone : la fiche remplace la liste
+    let moisChoisi = null;  // 'AAAA-MM' (null = le mois en cours)
     const aujourdhuiIso = () => {
         const d = new Date();
         return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
     };
     const quand = iso => new Date(iso).toLocaleString('fr-FR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
     const dateCourt = iso => versDate(iso).toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit' });
-    const teinte = i => 'color-mix(in srgb, var(--arc) ' + Math.max(30, 100 - i * 17) + '%, #fff)';
+    // segments de la jauge : des bleus francs qui alternent, bien distincts du fond
+    const TEINTES = ['#0A5FC0', '#3E8EE6', '#063F82', '#76B1F0'];
+    const teinte = i => TEINTES[i % TEINTES.length];
     const cle = (g, x) => g + ':' + x.id;
     const groupes = d => ({
         v: d.enCours.filter(x => x.statut === 'envoye'),
         a: d.enCours.filter(x => x.statut === 'en_cours'),
         t: d.terminees
     });
+    const nomMois = (iso, opts) => versDate(iso).toLocaleDateString('fr-FR', opts || { month: 'long' });
 
     function itemHTML(g, x, i) {
         let info;
         if (g === 'v') info = x.reponse === 'refuse' ? 'refusé' : (x.montantDevis != null ? eur(x.montantDevis) + ' HT' : '');
-        else if (g === 'a') info = x.livraison ? 'livraison ' + dateCourt(x.livraison) : '<b class="a-faire">date à indiquer</b>';
-        else info = eur(x.montant);
+        else if (g === 'a') {
+            info = x.demande && x.demande.etat === 'attente' ? '<b class="a-faire">date demandée</b>'
+                : x.livraison ? 'livraison ' + dateCourt(x.livraison) : '<b class="a-faire">date à demander</b>';
+        } else info = eur(x.montant);
         return '<button type="button" class="item" data-choix="' + esc(cle(g, x)) + '" aria-current="' + (cle(g, x) === choisie) + '">'
             + '<span class="item-l"><span class="ref">' + (g === 't' ? '<i class="pastille" style="background:' + teinte(i) + '"></i>' : '')
             + esc(x.ref) + '</span><small>' + info + '</small></span>'
             + (x.description ? '<span class="desc">' + esc(x.description) + '</span>' : '')
-            + (g === 'a' && x.commentaires.length ? '<small class="item-com">' + x.commentaires.length + ' commentaire' + (x.commentaires.length > 1 ? 's' : '') + '</small>' : '')
+            + (g === 'a' && x.nonLus ? '<small class="item-neuf">' + x.nonLus + (x.nonLus > 1 ? ' nouveaux messages' : ' nouveau message') + ' de Somépré</small>'
+                : g === 'a' && x.commentaires.length ? '<small class="item-com">' + x.commentaires.length + ' message' + (x.commentaires.length > 1 ? 's' : '') + '</small>' : '')
             + '</button>';
     }
 
-    // La jauge du forfait, en grand tout en haut : un segment par affaire terminée
-    // du mois (teinte de sa pastille dans la liste), surligné quand elle est ouverte.
+    // La jauge du mois choisi, et les mois de l'année en cours pour revoir les précédents
     function jaugeHaut(d) {
         const f = d.forfait;
-        const mois = versDate(d.mois).toLocaleDateString('fr-FR', { month: 'long' });
+        const debut = versDate(d.mois);
+        const mois = nomMois(d.mois, { month: 'long', year: 'numeric' });
         const tete = '<div class="jh-l"><span class="jh-mois">Forfait ' + mois + '</span>'
-            + '<span class="jh-val"><b>' + eur(d.encours) + '</b>' + (f ? '<span> / ' + eur(f.montant) + ' HT</span>' : '<span> HT</span>') + '</span>'
-            + (f ? '<button type="button" class="lien" id="btnAjuster">Ajuster</button>' : '') + '</div>';
-        if (!f) return '<section class="bloc jauge-haut">' + tete + '</section>';
-        const echelle = Math.max(f.montant, d.encours);   // en dépassement, la limite du forfait reste marquée
-        const segments = d.terminees.map((x, i) => '<i class="' + (cle('t', x) === choisie ? 'on' : '') + '" style="--w:'
-            + (x.montant / echelle * 100).toFixed(2) + '%;background:' + teinte(i) + '" title="' + esc(x.ref) + ' · ' + eur(x.montant) + '"></i>').join('');
-        const limite = d.encours > f.montant ? '<span class="limite" style="left:' + (f.montant / echelle * 100).toFixed(2) + '%"></span>' : '';
-        return '<section class="bloc jauge-haut' + (d.encours > f.montant ? ' depasse' : '') + '">' + tete
-            + '<div class="barre" role="meter" aria-label="Forfait utilisé" aria-valuemin="0" aria-valuemax="' + f.montant
-            + '" aria-valuenow="' + d.encours + '">' + segments + limite + '</div></section>';
+            + '<span class="jh-val"><b>' + eur(d.encours) + '</b>' + (f ? '<span> / ' + eur(f.montant) + ' HT</span>' : '<span> HT</span>') + '</span></div>';
+        let barre = '';
+        if (f) {
+            const echelle = Math.max(f.montant, d.encours);   // en dépassement, la limite du forfait reste marquée
+            const segments = d.terminees.map((x, i) => '<i class="' + (cle('t', x) === choisie ? 'on' : '') + '" style="--w:'
+                + (x.montant / echelle * 100).toFixed(2) + '%;background:' + teinte(i) + '" title="' + esc(x.ref) + ' · ' + eur(x.montant) + '"></i>').join('');
+            const limite = d.encours > f.montant ? '<span class="limite" style="left:' + (f.montant / echelle * 100).toFixed(2) + '%"></span>' : '';
+            barre = '<div class="barre" role="meter" aria-label="Forfait utilisé" aria-valuemin="0" aria-valuemax="' + f.montant
+                + '" aria-valuenow="' + d.encours + '">' + segments + limite + '</div>';
+        }
+        const recul = (new Date().getFullYear() * 12 + new Date().getMonth()) - (debut.getFullYear() * 12 + debut.getMonth());
+        const max = Math.max(f ? f.montant : 0, ...d.annee.map(m => m.total)) || 1;
+        const chips = d.annee.map(m => {
+            const dt = new Date(new Date().getFullYear(), new Date().getMonth() - m.recul, 1);
+            const val = dt.getFullYear() + '-' + String(dt.getMonth() + 1).padStart(2, '0');
+            const dep = f && m.total > f.montant;
+            return '<button type="button" class="m-chip' + (m.recul === recul ? ' on' : '') + (dep ? ' dep' : '') + '" data-mois="' + val + '"'
+                + (m.recul === recul ? ' aria-current="true"' : '') + ' title="' + eur(m.total) + ' HT">'
+                + '<span class="m-nom">' + dt.toLocaleDateString('fr-FR', { month: 'short' }) + '</span>'
+                + '<i style="--h:' + Math.max(4, Math.round(m.total / max * 100)) + '%"></i>'
+                + '<span class="m-val">' + (m.total ? eur(Math.round(m.total)) : '—') + '</span></button>';
+        }).join('');
+        return '<section class="bloc jauge-haut' + (f && d.encours > f.montant ? ' depasse' : '') + '">' + tete + barre
+            + '<div class="mois-annee" role="group" aria-label="Mois de l’année">' + chips + '</div></section>';
     }
 
     function listeHTML(d) {
@@ -126,7 +147,7 @@
         return [
             ['v', 'À valider', 'votre décision', 'Aucun devis en attente'],
             ['a', 'À l’atelier', 'sans prix', 'Rien à l’atelier pour le moment'],
-            ['t', 'Terminées en ' + versDate(d.mois).toLocaleDateString('fr-FR', { month: 'long' }), 'dans le forfait', 'Aucune affaire terminée ce mois-ci']
+            ['t', 'Terminées en ' + nomMois(d.mois), 'dans le forfait', 'Aucune affaire terminée ce mois-là']
         ].map(([g, titre, sous, vide]) => {
             const l = G[g];
             const tete = '<div class="g-h"><b>' + titre + '</b><span class="g-n">' + l.length + '</span><small>' + sous + '</small></div>';
@@ -139,47 +160,72 @@
     const chronoHTML = etapes => '<ol class="chrono">' + etapes.map(e => '<li' + (e[2] ? ' class="futur"' : '') + '>' + e[0]
         + (e[1] ? '<small>' + e[1] + '</small>' : '') + '</li>').join('') + '</ol>';
 
+    // Livraison d'une affaire à l'atelier : date estimée, demande du client, réponse de Somépré
+    function livraisonHTML(x) {
+        const dm = x.demande;
+        const formulaire = (titre, sous) => '<form class="action a" data-date-form="' + esc(x.id) + '"><div><b>' + titre + '</b><small>' + sous + '</small></div>'
+            + '<input class="in" type="date" min="' + aujourdhuiIso() + '" aria-label="Date de livraison souhaitée" required>'
+            + '<button type="submit" class="btn btn-arc">Envoyer la demande</button></form>';
+        if (dm && dm.etat === 'attente') {
+            return '<div class="action attente"><div><b>Votre demande : livraison le ' + dateFr(dm.date) + '</b><small>En attente de la réponse de Somépré'
+                + (x.livraison ? ' · livraison prévue le ' + dateFr(x.livraison) : '') + '</small></div></div>';
+        }
+        let etat = '';
+        if (dm && dm.etat === 'confirmee') etat = '<small class="rep ok">Votre date a été confirmée</small>';
+        if (dm && dm.etat === 'refusee') etat = '<small class="rep non">Votre demande du ' + dateFr(dm.date) + ' n’a pas pu être retenue</small>';
+        if (dm && dm.etat === 'contre') etat = '<small class="rep contre">Somépré vous propose cette date (vous aviez demandé le ' + dateFr(dm.date) + ')</small>';
+        if (!x.livraison) return formulaire('Pas encore de date de livraison', 'Demandez la date qui vous arrange : Somépré confirme ou vous propose une date') + etat;
+        return '<div class="action a"><div><b>Livraison estimée le ' + dateFr(x.livraison) + '</b>' + (etat || '<small>Date prévue par Somépré</small>') + '</div>'
+            + '<button type="button" class="lien" data-autre-date="' + esc(x.id) + '">Demander une autre date</button></div>'
+            + '<div data-autre-form="' + esc(x.id) + '" hidden>' + formulaire('Autre date souhaitée', 'Somépré confirme ou vous propose une date') + '</div>';
+    }
+
+    // Les échanges avec Somépré, dans les deux sens
+    function echangesHTML(x) {
+        return '<div class="echanges"><h3>Échanges avec Somépré</h3>'
+            + (x.commentaires.length ? '<ul class="fil">' + x.commentaires.map(c => '<li class="' + (c.deSomepre ? 'eux' : 'nous') + '">'
+                + '<span class="com-t">' + esc(c.deSomepre ? 'Somépré' : c.auteur) + ' · ' + quand(c.date)
+                + (c.mien ? '<button type="button" class="com-suppr" data-suppr-com="' + esc(c.id) + '">Supprimer</button>' : '')
+                + '</span><p>' + esc(c.texte) + '</p></li>').join('') + '</ul>' : '<p class="g-vide">Aucun message pour le moment.</p>')
+            + '<form class="saisie-com" data-com-form="' + esc(x.id) + '"><textarea class="in" rows="3" maxlength="1000" aria-label="Message à Somépré sur '
+            + esc(x.ref) + '" placeholder="Écrire à Somépré…"></textarea>'
+            + '<div><button type="submit" class="btn btn-arc btn-sm">Envoyer</button></div></form></div>';
+    }
+
     function ficheHTML(d) {
         if (!choisie) return '<p class="charge">Aucune affaire pour le moment.</p>';
         const [g, id] = choisie.split(':');
         const x = groupes(d)[g].find(y => String(y.id) === id);
         if (!x) return '';
         const etiquette = { v: '<span class="pill p-devis">À valider</span>', a: '<span class="pill p-cours">À l’atelier</span>', t: '<span class="pill p-fini">Terminée</span>' };
-        let action, chrono, echanges = '';
+        let corps;
         if (g === 'v') {
             const refuse = x.reponse === 'refuse';
-            action = '<div class="action' + (refuse ? ' t' : ' v') + '"><div><b>' + (refuse ? 'Devis refusé'
+            corps = '<div class="action' + (refuse ? ' t' : ' v') + '"><div><b>' + (refuse ? 'Devis refusé'
                     : 'Devis à valider' + (x.montantDevis != null ? ' : ' + eur(x.montantDevis) + ' HT' : '')) + '</b>'
                 + '<small>' + (refuse ? 'Somépré a bien reçu votre réponse' : x.delai ? 'Délai ' + esc(x.delai) + ' après validation' : '') + '</small></div>'
-                + (x.lien && !refuse ? '<a class="btn btn-v" href="' + esc(x.lien) + '" target="_blank" rel="noopener">Voir et valider le devis</a>' : '') + '</div>';
-            chrono = [['Devis envoyé', x.devisLe ? dateFr(x.devisLe) : ''], ['Votre réponse', refuse ? 'refusé' : 'en attente', !refuse],
-                      ['À l’atelier', '', 1], ['Livraison', '', 1]];
+                + (x.lien && !refuse ? '<a class="btn btn-v" href="' + esc(x.lien) + '" target="_blank" rel="noopener">Voir et valider le devis</a>' : '') + '</div>'
+                + chronoHTML([['Devis envoyé', x.devisLe ? dateFr(x.devisLe) : ''], ['Votre réponse', refuse ? 'refusé' : 'en attente', !refuse],
+                              ['À l’atelier', '', 1], ['Livraison', '', 1]])
+                + echangesHTML(x);
         } else if (g === 'a') {
-            action = x.livraison
-                ? '<div class="action a"><div><b>Livraison estimée le ' + dateFr(x.livraison) + '</b><small>'
-                    + (x.livraisonClient ? 'La date que vous avez indiquée' : 'Date prévue par Somépré') + '</small></div></div>'
-                : '<form class="action a" data-date-form="' + esc(x.id) + '"><div><b>Pas encore de date de livraison</b><small>Indiquez la date qui vous arrange</small></div>'
-                    + '<input class="in" type="date" min="' + aujourdhuiIso() + '" aria-label="Date de livraison souhaitée" required>'
-                    + '<button type="submit" class="btn btn-arc">Envoyer</button></form>';
-            chrono = [['Commande validée', x.debut ? dateFr(x.debut) : ''], ['À l’atelier', 'en cours'],
-                      ['Livraison', x.livraison ? dateFr(x.livraison) : 'date à fixer', 1]];
-            echanges = '<div class="echanges"><h3>Vos commentaires</h3>'
-                + (x.commentaires.length ? '<ul class="coms">' + x.commentaires.map(c => '<li><span class="com-t">' + esc(c.auteur) + ' · ' + quand(c.date)
-                    + (c.mien ? '<button type="button" class="com-suppr" data-suppr-com="' + esc(c.id) + '">Supprimer</button>' : '')
-                    + '</span><p>' + esc(c.texte) + '</p></li>').join('') + '</ul>' : '')
-                + '<form class="saisie-com" data-com-form="' + esc(x.id) + '"><textarea class="in" rows="3" maxlength="1000" aria-label="Commentaire sur '
-                + esc(x.ref) + '" placeholder="Une précision, une question, une urgence…"></textarea>'
-                + '<div><button type="submit" class="btn btn-arc btn-sm">Envoyer</button></div></form></div>';
+            corps = livraisonHTML(x)
+                + chronoHTML([['Commande validée', x.debut ? dateFr(x.debut) : ''], ['À l’atelier', 'en cours'],
+                              ['Livraison', x.livraison ? dateFr(x.livraison) : 'date à fixer', 1]])
+                + echangesHTML(x);
         } else {
             const f = d.forfait;
-            action = '<div class="action t"><div><b>Terminée le ' + dateFr(x.fin) + ' · ' + eur(x.montant) + ' HT</b><small>'
-                + (f ? Math.round(x.montant / f.montant * 100) + ' % du forfait' : '') + '</small></div></div>';
-            chrono = [['À l’atelier', ''], ['Terminée', dateFr(x.fin)]];
+            // le récap de l'affaire terminée, comme la synthèse de Somépré : main-d'œuvre, achats, prix de vente
+            corps = '<div class="recap">'
+                + '<div class="rc"><span>Main-d’œuvre HT</span><b>' + eur(x.mainOeuvre) + '</b></div>'
+                + '<div class="rc"><span>Achats &amp; fournitures HT</span><b>' + eur(x.achats) + '</b></div>'
+                + '<div class="rc prix"><span>Prix de vente HT</span><b>' + eur(x.montant) + '</b>'
+                + (f ? '<small>' + Math.round(x.montant / f.montant * 100) + ' % du forfait</small>' : '') + '</div></div>'
+                + chronoHTML([['À l’atelier', ''], ['Terminée', dateFr(x.fin)]]);
         }
         return '<button type="button" class="retour" data-retour>‹ Toutes les affaires</button>'
             + '<div class="fiche-t">' + etiquette[g] + '<h2>' + esc(x.ref) + '</h2>'
-            + (x.description ? '<p class="desc">' + esc(x.description) + '</p>' : '') + '</div>'
-            + action + chronoHTML(chrono) + echanges;
+            + (x.description ? '<p class="desc">' + esc(x.description) + '</p>' : '') + '</div>' + corps;
     }
 
     function rendreEspace(d) {
@@ -192,6 +238,15 @@
         $('#ecContenu').innerHTML = jaugeHaut(d) + '<div class="c-grille' + (detail ? ' detail' : '') + '">'
             + '<nav class="liste" aria-label="Vos affaires">' + listeHTML(d) + '</nav>'
             + '<section class="fiche bloc" aria-live="polite">' + ficheHTML(d) + '</section></div>';
+        marquerLus();
+    }
+    // les messages de Somépré de l'affaire ouverte sont vus
+    function marquerLus() {
+        if (!choisie || !choisie.startsWith('a:') && !choisie.startsWith('v:')) return;
+        const x = donnees.enCours.find(y => String(y.id) === choisie.split(':')[1]);
+        if (!x || !x.nonLus) return;
+        x.nonLus = 0;
+        api('/messages/lu', 'POST', { affaireId: x.id }).catch(() => { /* rattrapé au prochain chargement */ });
     }
     // les segments de la jauge se posent (animés à l'arrivée dans l'espace)
     function remplirJauge(sansAnimation) {
@@ -206,6 +261,13 @@
 
     // un seul jeu d'écouteurs pour tout le contenu de l'espace
     $('#ecContenu').addEventListener('click', ev => {
+        const mois = ev.target.closest('[data-mois]');
+        if (mois) {
+            moisChoisi = mois.dataset.mois;
+            if (choisie && choisie.startsWith('t:')) choisie = null;
+            charger().then(() => remplirJauge(), erreurChargement);
+            return;
+        }
         const item = ev.target.closest('[data-choix]');
         if (item) {
             choisie = item.dataset.choix;
@@ -215,7 +277,15 @@
             return;
         }
         if (ev.target.closest('[data-retour]')) { detail = false; rerendre(); return; }
-        // supprimer un de ses commentaires : un second clic confirme
+        const autre = ev.target.closest('[data-autre-date]');
+        if (autre) {
+            autre.hidden = true;
+            const z = $('[data-autre-form="' + autre.dataset.autreDate + '"]');
+            z.hidden = false;
+            z.querySelector('input').focus();
+            return;
+        }
+        // supprimer un de ses messages : un second clic confirme
         const suppr = ev.target.closest('[data-suppr-com]');
         if (suppr) {
             if (!suppr.classList.contains('confirmer')) {
@@ -225,11 +295,9 @@
             }
             suppr.disabled = true;
             api('/commentaire/' + encodeURIComponent(suppr.dataset.supprCom), 'DELETE')
-                .then(d => { donnees = d; rerendre(); })
+                .then(() => charger()).then(() => remplirJauge(true))
                 .catch(e => { suppr.disabled = false; suppr.textContent = message(e); });
-            return;
         }
-        if (ev.target.closest('#btnAjuster')) ouvrirForfait();
     });
     $('#ecContenu').addEventListener('submit', async ev => {
         const f = ev.target;
@@ -240,10 +308,10 @@
         if (!valeur) { champ.focus(); return; }
         btn.disabled = true;
         try {
-            donnees = f.dataset.comForm
-                ? await api('/commentaire', 'POST', { affaireId: f.dataset.comForm, texte: valeur })
-                : await api('/livraison', 'PUT', { affaireId: f.dataset.dateForm, date: valeur });
-            rerendre();
+            if (f.dataset.comForm) await api('/commentaire', 'POST', { affaireId: f.dataset.comForm, texte: valeur });
+            else await api('/livraison', 'PUT', { affaireId: f.dataset.dateForm, date: valeur });
+            await charger();
+            remplirJauge(true);
         } catch (e) {
             btn.disabled = false;
             champ.setCustomValidity(message(e));
@@ -251,16 +319,37 @@
             champ.addEventListener('input', () => champ.setCustomValidity(''), { once: true });
         }
     });
+
     async function charger() {
-        donnees = await api('/moi');
-        rendreEspace(donnees);
-        return donnees;
+        const d = await api('/moi' + (moisChoisi ? '?mois=' + encodeURIComponent(moisChoisi) : ''));
+        donnees = d;
+        rendreEspace(d);
+        return d;
     }
     function erreurChargement(e) {
         $('#ecContenu').innerHTML = '<div class="bloc"><p class="charge">' + esc(message(e))
             + ' <button type="button" class="btn btn-sm" id="btnReessayer">Réessayer</button></p></div>';
         $('#btnReessayer').addEventListener('click', () => charger().then(remplirJauge, erreurChargement));
     }
+
+    // Mise à jour toute seule (réponses de Somépré, avancement) toutes les 20 s,
+    // sans gêner une saisie en cours
+    setInterval(async () => {
+        if ($('#vEspace').hidden || document.visibilityState !== 'visible' || introEnCours) return;
+        const actif = document.activeElement;
+        if (actif && /^(INPUT|TEXTAREA|SELECT)$/.test(actif.tagName)) return;
+        if ($$('#ecContenu textarea, #ecContenu input').some(c => c.value)) return;
+        if ($$('[data-autre-form]').some(z => !z.hidden)) return;
+        try {
+            const d = await api('/moi' + (moisChoisi ? '?mois=' + encodeURIComponent(moisChoisi) : ''));
+            if (JSON.stringify(d) === JSON.stringify(donnees)) return;
+            const scroll = window.scrollY;
+            donnees = d;
+            rendreEspace(d);
+            remplirJauge(true);
+            window.scrollTo(0, scroll);
+        } catch (e) { /* réessaie au prochain passage */ }
+    }, 20000);
 
     // Entrée dans l'espace : la cinématique se joue pendant que les affaires se chargent
     function entrer(depuis) {
@@ -343,7 +432,7 @@
     });
     $('#btnVersConnexion').addEventListener('click', () => versConnexion());
 
-    /* ═══════════════ fenêtres : Mon compte, forfait ═══════════════ */
+    /* ═══════════════ fenêtres : Mon compte ═══════════════ */
     let focusAvant = null;
     function ouvrirDialogue(id) {
         focusAvant = document.activeElement;
@@ -389,26 +478,6 @@
     $('#btnDeconnexion').addEventListener('click', async () => {
         try { await api('/deconnexion', 'POST'); } catch (e) { /* la session expirera d'elle-même */ }
         versConnexion();
-    });
-
-    function ouvrirForfait() {
-        if (!donnees || !donnees.forfait) return;
-        $('#fMontant').value = donnees.forfait.montant;
-        $('#fErreur').textContent = '';
-        ouvrirDialogue('dlgForfait');
-        $('#fMontant').focus();
-        $('#fMontant').select();
-    }
-    $('#fForfait').addEventListener('submit', async ev => {
-        ev.preventDefault();
-        const v = parseFloat(String($('#fMontant').value).replace(',', '.'));
-        if (!(v > 0)) { $('#fErreur').textContent = 'Indiquez un montant.'; return; }
-        try {
-            donnees = await api('/forfait', 'PUT', { montant: v });
-            rendreEspace(donnees);
-            fermerDialogues();
-            remplirJauge();
-        } catch (e) { $('#fErreur').textContent = message(e); }
     });
 
     /* ═══════════════ cinématique de connexion (celle de l'atelier) ═══════════════

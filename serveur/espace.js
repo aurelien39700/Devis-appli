@@ -62,27 +62,43 @@ async function termineesDuMois(clientIds, calculerSynthese, recul = 0) {
             id: a.id, clientId: a.clientId, ref: a.name, description: a.description || '',
             fin: rows.find(r => r.id === a.id).fin,
             // le prix fixé à la main par Somépré a toujours le dessus
-            montant: arrondi(a.prixManuel != null ? a.prixManuel : chiffre ? s.totaux.prixDevis : s.totaux.prixReel)
+            montant: arrondi(a.prixManuel != null ? a.prixManuel : chiffre ? s.totaux.prixDevis : s.totaux.prixReel),
+            // achats et fournitures compris dans ce prix (le reste est la main-d'oeuvre, marge comprise)
+            achats: arrondi(a.prixManuel == null && chiffre ? s.totaux.budgetAchats : s.totaux.reelAchats)
         };
-    }).sort((x, y) => String(y.fin).localeCompare(String(x.fin)));
+    }).map(t => Object.assign(t, { mainOeuvre: arrondi(t.montant - t.achats) }))
+      .sort((x, y) => String(y.fin).localeCompare(String(x.fin)));
 }
 const somme = liste => arrondi(liste.reduce((t, a) => t + a.montant, 0));
 
-async function donneesEspace(session, { calculerSynthese, montantsClient }) {
+// Mois demandé ('AAAA-MM', dans l'année en cours, jusqu'au mois en cours) :
+// le recul en mois depuis le mois en cours ; 0 si absent ou hors de l'année.
+async function reculDuMois(mois) {
+    const { rows: [m] } = await db.query(
+        `SELECT extract(year FROM now() AT TIME ZONE '${FUSEAU}')::int AS a, extract(month FROM now() AT TIME ZONE '${FUSEAU}')::int AS m`);
+    const r = /^(\d{4})-(\d{2})$/.exec(String(mois || ''));
+    if (!r || +r[1] !== m.a) return { recul: 0, moisCourant: m.m };
+    const recul = m.m - (+r[2]);
+    return { recul: recul >= 0 && recul < m.m ? recul : 0, moisCourant: m.m };
+}
+
+async function donneesEspace(session, { calculerSynthese, montantsClient }, moisDemande) {
     const ids = [session.client_id];
-    const [{ rows: [client] }, enCours, terminees, moins1, moins2, debut] = await Promise.all([
-        db.query('SELECT name, forfait_mensuel, forfait_modifie_le, forfait_modifie_par FROM clients WHERE id = $1', ids),
+    const { recul, moisCourant } = await reculDuMois(moisDemande);
+    // les mois de l'année en cours, de janvier au mois en cours (total des terminées)
+    const parMois = await Promise.all(Array.from({ length: moisCourant }, (_, r) => termineesDuMois(ids, calculerSynthese, r)));
+    const terminees = parMois[recul];
+    const [{ rows: [client] }, enCours, { rows: [debut] }] = await Promise.all([
+        db.query('SELECT name, forfait_mensuel FROM clients WHERE id = $1', ids),
         db.query(
             `SELECT a.id, a.name, a.description, a.statut, a.date_livraison, a.livraison_par_client,
+                    a.livraison_demandee, a.livraison_demande_etat,
                     a.date_debut, a.prix_vente_manuel, dv.token, dv.delai, dv.reponse_action,
                     to_char(dv.updated_at AT TIME ZONE '${FUSEAU}', 'YYYY-MM-DD') AS devis_le
              FROM affaires a LEFT JOIN devis dv ON dv.affaire_id = a.id
              WHERE a.client_id = $1 AND a.statut IN ('en_cours', 'envoye')
              ORDER BY a.statut = 'envoye', a.date_livraison NULLS LAST, a.id`, ids),
-        termineesDuMois(ids, calculerSynthese, 0),
-        termineesDuMois(ids, calculerSynthese, 1),
-        termineesDuMois(ids, calculerSynthese, 2),
-        debutDuMois()
+        db.query(`SELECT to_char(date_trunc('month', now() AT TIME ZONE '${FUSEAU}') - make_interval(months => $1), 'YYYY-MM-DD') AS d`, [recul])
     ]);
     const commentaires = enCours.rows.length ? await repo.listCommentaires(
         'WHERE affaire_id = ANY($1)', [enCours.rows.map(a => a.id)]) : [];
@@ -97,30 +113,33 @@ async function donneesEspace(session, { calculerSynthese, montantsClient }) {
     return {
         client: { nom: client ? client.name : '' },
         moi: { nom: session.nom, email: session.email },
-        mois: debut,
-        forfait: client && client.forfait_mensuel > 0 ? {
-            montant: arrondi(client.forfait_mensuel),
-            modifieLe: client.forfait_modifie_le,
-            modifiePar: client.forfait_modifie_par || ''
-        } : null,
+        mois: debut.d,
+        // l'année en cours : un total par mois, pour revoir les mois précédents
+        annee: parMois.map((l, r) => ({ recul: r, total: somme(l) })).reverse(),
+        forfait: client && client.forfait_mensuel > 0 ? { montant: arrondi(client.forfait_mensuel) } : null,
         encours: somme(terminees),
         // en cours : jamais de prix
-        enCours: enCours.rows.map(a => ({
-            id: a.id, ref: a.name, description: a.description || '', statut: a.statut,
-            livraison: a.date_livraison || null, livraisonClient: !!a.livraison_par_client,
-            delai: a.delai || '',
-            debut: a.date_debut || null,
-            devisLe: a.statut === 'envoye' ? a.devis_le : null,
-            montantDevis: a.statut === 'envoye' ? montantDevis(a) : undefined,
-            reponse: a.reponse_action || null,
-            // la page devis existante (accepter / refuser), en attente de réponse
-            lien: a.statut === 'envoye' && a.token ? '/client.html?t=' + encodeURIComponent(a.token) : null,
-            commentaires: commentaires.filter(c => c.affaireId === a.id)
-                .map(c => ({ id: c.id, auteur: c.auteur, texte: c.texte, date: c.date, mien: c.accesId === session.id }))
-        })),
-        terminees: terminees.map(a => ({ id: a.id, ref: a.ref, description: a.description, fin: a.fin, montant: a.montant })),
-        // les deux mois précédents (total des terminées), pour situer le mois en cours
-        historique: [{ recul: 2, total: somme(moins2) }, { recul: 1, total: somme(moins1) }]
+        enCours: enCours.rows.map(a => {
+            const messages = commentaires.filter(c => c.affaireId === a.id);
+            return {
+                id: a.id, ref: a.name, description: a.description || '', statut: a.statut,
+                livraison: a.date_livraison || null, livraisonClient: !!a.livraison_par_client,
+                demande: a.livraison_demandee ? { date: a.livraison_demandee, etat: a.livraison_demande_etat } : null,
+                delai: a.delai || '',
+                debut: a.date_debut || null,
+                devisLe: a.statut === 'envoye' ? a.devis_le : null,
+                montantDevis: a.statut === 'envoye' ? montantDevis(a) : undefined,
+                reponse: a.reponse_action || null,
+                // la page devis existante (accepter / refuser), en attente de réponse
+                lien: a.statut === 'envoye' && a.token ? '/client.html?t=' + encodeURIComponent(a.token) : null,
+                // les échanges, dans les deux sens
+                commentaires: messages.map(c => ({ id: c.id, auteur: c.deSomepre ? 'Somépré' : c.auteur, texte: c.texte, date: c.date,
+                    deSomepre: !!c.deSomepre, mien: !c.deSomepre && c.accesId === session.id })),
+                nonLus: messages.filter(c => c.deSomepre && !c.luClient).length
+            };
+        }),
+        terminees: terminees.map(a => ({ id: a.id, ref: a.ref, description: a.description, fin: a.fin,
+            montant: a.montant, mainOeuvre: a.mainOeuvre, achats: a.achats }))
     };
 }
 
@@ -197,7 +216,7 @@ module.exports = function brancherEspace(app, { route, montantsClient, calculerS
     }));
 
     app.get('/api/espace/moi', exigerClient(async (req, res) => {
-        res.json(await donneesEspace(req.client, calculs));
+        res.json(await donneesEspace(req.client, calculs, req.query.mois));
     }));
 
     app.post('/api/espace/mot-de-passe', exigerClient(async (req, res) => {
@@ -249,30 +268,32 @@ module.exports = function brancherEspace(app, { route, montantsClient, calculerS
 
     // Une affaire en cours sans date de livraison : le client indique la sienne
     // (seulement la sienne, en cours, sans date ; Somépré peut la changer ensuite)
+    // Demande de date de livraison : le client propose, Somépré confirme,
+    // refuse ou contre-propose (une demande en cours par affaire)
     app.put('/api/espace/livraison', exigerClient(async (req, res) => {
         const date = String(req.body.date || '');
         if (!dateIso(date)) return res.status(400).json({ error: 'Date invalide' });
         const { rows: [auj] } = await db.query(`SELECT to_char(now() AT TIME ZONE '${FUSEAU}', 'YYYY-MM-DD') AS d`);
         if (date < auj.d) return res.status(400).json({ error: 'Choisissez une date à venir' });
         const { rowCount } = await db.query(
-            `UPDATE affaires SET date_livraison = $3, livraison_par_client = TRUE
-             WHERE id = $1 AND client_id = $2 AND statut = 'en_cours' AND date_livraison IS NULL`,
+            `UPDATE affaires SET livraison_demandee = $3, livraison_demande_etat = 'attente', livraison_demande_le = now()
+             WHERE id = $1 AND client_id = $2 AND statut = 'en_cours'`,
             [String(req.body.affaireId || ''), req.client.client_id, date]);
-        if (!rowCount) return res.status(409).json({ error: 'Cette affaire a déjà une date de livraison' });
-        // signalé à l'atelier : le client a fixé une date de livraison
+        if (!rowCount) return res.status(404).json({ error: 'Affaire introuvable' });
+        // signalé à l'atelier : une demande de date attend sa réponse
         await db.query(
             `INSERT INTO notifications (type, affaire_id, auteur, texte) VALUES ('livraison', $1, $2, $3)`,
             [String(req.body.affaireId), req.client.nom || req.client.email, date]);
-        res.json(await donneesEspace(req.client, calculs));
+        res.json({ success: true });
     }));
 
-    app.put('/api/espace/forfait', exigerClient(async (req, res) => {
-        const montant = arrondi(req.body.montant);
-        if (!(montant > 0) || montant > MAX_FORFAIT) return res.status(400).json({ error: 'Indiquez un montant valide.' });
+    // Le client a lu les messages de Somépré sur une de ses affaires
+    app.post('/api/espace/messages/lu', exigerClient(async (req, res) => {
         await db.query(
-            `UPDATE clients SET forfait_mensuel = $2, forfait_modifie_le = now(), forfait_modifie_par = $3 WHERE id = $1`,
-            [req.client.client_id, montant, req.client.nom || req.client.email]);
-        res.json(await donneesEspace(req.client, calculs));
+            `UPDATE affaire_commentaires c SET lu_client = TRUE FROM affaires a
+             WHERE a.id = c.affaire_id AND a.id = $1 AND a.client_id = $2 AND c.de_somepre AND NOT c.lu_client`,
+            [String(req.body.affaireId || ''), req.client.client_id]);
+        res.json({ success: true });
     }));
 
     // Lien d'invitation ou de nouveau mot de passe : à qui il appartient
@@ -384,5 +405,63 @@ module.exports = function brancherEspace(app, { route, montantsClient, calculerS
             [req.params.id, montant > 0 ? montant : null]);
         if (!rowCount) return res.status(404).json({ error: 'Client non trouvé' });
         res.json({ success: true });
+    }));
+
+    /* ═══════════════ Échanges et délais, côté atelier (admin) ═══════════════ */
+
+    // Message de Somépré au client, sur une affaire (le client le voit dans son espace)
+    async function messageSomepre(c, affaireId, auteur, texte) {
+        await c.query(
+            `INSERT INTO affaire_commentaires (affaire_id, auteur, texte, de_somepre, lu, lu_client)
+             VALUES ($1, $2, $3, TRUE, TRUE, FALSE)`, [affaireId, auteur, texte]);
+    }
+    const dateFr = iso => String(iso).slice(0, 10).split('-').reverse().join('/');
+
+    app.post('/api/affaires/:id/messages', exigerAdmin, route('Erreur d\'envoi', async (req, res) => {
+        const texte = String(req.body.texte || '').trim();
+        if (!texte) return res.status(400).json({ error: 'Écrivez votre message' });
+        if (texte.length > 1000) return res.status(400).json({ error: 'Message trop long (1 000 caractères au plus)' });
+        const { rows } = await db.query('SELECT id FROM affaires WHERE id = $1', [req.params.id]);
+        if (!rows[0]) return res.status(404).json({ error: 'Affaire introuvable' });
+        await messageSomepre(db, req.params.id, req.moi.name, texte);
+        // répondre, c'est avoir lu ce que le client a écrit
+        await db.query('UPDATE affaire_commentaires SET lu = TRUE WHERE affaire_id = $1 AND NOT lu', [req.params.id]);
+        await db.query(`UPDATE notifications SET lu = TRUE WHERE affaire_id = $1 AND type = 'commentaire' AND NOT lu`, [req.params.id]);
+        res.json({ commentaires: await repo.listCommentaires('WHERE affaire_id = $1', [req.params.id]) });
+    }));
+
+    // Réponse à la demande de date du client : confirmer, refuser, contre-proposer
+    app.post('/api/affaires/:id/livraison-reponse', exigerAdmin, route('Erreur d\'enregistrement', async (req, res) => {
+        const decision = req.body.decision;
+        if (!['confirmer', 'refuser', 'contre'].includes(decision)) return res.status(400).json({ error: 'Réponse inconnue' });
+        const contre = String(req.body.date || '');
+        if (decision === 'contre' && !dateIso(contre)) return res.status(400).json({ error: 'Indiquez la date proposée' });
+        const resultat = await db.tx(async (c) => {
+            const { rows } = await c.query(
+                `SELECT id, livraison_demandee, livraison_demande_etat, date_livraison FROM affaires WHERE id = $1 FOR UPDATE`, [req.params.id]);
+            const a = rows[0];
+            if (!a) return { code: 404, error: 'Affaire introuvable' };
+            if (a.livraison_demande_etat !== 'attente' || !a.livraison_demandee) return { code: 409, error: 'Aucune demande en attente' };
+            let message;
+            if (decision === 'confirmer') {
+                await c.query(`UPDATE affaires SET date_livraison = livraison_demandee, livraison_par_client = TRUE,
+                               livraison_demande_etat = 'confirmee' WHERE id = $1`, [a.id]);
+                message = 'Livraison confirmée pour le ' + dateFr(a.livraison_demandee) + '.';
+            } else if (decision === 'refuser') {
+                await c.query(`UPDATE affaires SET livraison_demande_etat = 'refusee' WHERE id = $1`, [a.id]);
+                message = 'Nous ne pouvons pas livrer le ' + dateFr(a.livraison_demandee) + '. '
+                    + (a.date_livraison ? 'La livraison reste prévue le ' + dateFr(a.date_livraison) + '.' : 'Nous revenons vers vous avec une date.');
+            } else {
+                await c.query(`UPDATE affaires SET date_livraison = $2, livraison_par_client = FALSE,
+                               livraison_demande_etat = 'contre' WHERE id = $1`, [a.id, contre]);
+                message = 'Le ' + dateFr(a.livraison_demandee) + ' n\'est pas possible : nous vous proposons une livraison le ' + dateFr(contre) + '.';
+            }
+            const motif = String(req.body.message || '').trim().slice(0, 500);
+            await messageSomepre(c, a.id, req.moi.name, message + (motif ? '\n' + motif : ''));
+            await c.query(`UPDATE notifications SET lu = TRUE WHERE affaire_id = $1 AND type = 'livraison' AND NOT lu`, [a.id]);
+            return null;
+        });
+        if (resultat) return res.status(resultat.code).json({ error: resultat.error });
+        res.json({ affaire: await repo.getAffaire(req.params.id) });
     }));
 };

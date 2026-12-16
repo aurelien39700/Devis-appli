@@ -251,3 +251,23 @@ CREATE TABLE IF NOT EXISTS notifications (
     cree_le         TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS notifications_cree_idx ON notifications(cree_le DESC);
+
+-- Échanges dans les deux sens : un message peut venir de Somépré (réponse
+-- depuis l'atelier) ; lu_client indique que le client l'a vu.
+ALTER TABLE affaire_commentaires ADD COLUMN IF NOT EXISTS de_somepre BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE affaire_commentaires ADD COLUMN IF NOT EXISTS lu_client BOOLEAN NOT NULL DEFAULT TRUE;
+
+-- Demande de date de livraison du client, en attente de la réponse de
+-- Somépré : confirmée, refusée, ou contre-proposition (la date de livraison
+-- de l'affaire devient alors celle proposée par Somépré).
+ALTER TABLE affaires ADD COLUMN IF NOT EXISTS livraison_demandee DATE;
+ALTER TABLE affaires ADD COLUMN IF NOT EXISTS livraison_demande_etat TEXT;
+ALTER TABLE affaires ADD COLUMN IF NOT EXISTS livraison_demande_le TIMESTAMPTZ;
+ALTER TABLE affaires DROP CONSTRAINT IF EXISTS affaires_livraison_demande_etat_check;
+ALTER TABLE affaires ADD CONSTRAINT affaires_livraison_demande_etat_check
+    CHECK (livraison_demande_etat IS NULL OR livraison_demande_etat IN ('attente', 'confirmee', 'refusee', 'contre'));
+
+-- Nouveautés : aussi la réponse du client à un devis (acceptation, refus)
+ALTER TABLE notifications DROP CONSTRAINT IF EXISTS notifications_type_check;
+ALTER TABLE notifications ADD CONSTRAINT notifications_type_check
+    CHECK (type IN ('commentaire', 'livraison', 'devis'));
