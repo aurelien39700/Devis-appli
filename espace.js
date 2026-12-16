@@ -353,6 +353,7 @@
 
     // Entrée dans l'espace : la cinématique se joue pendant que les affaires se chargent
     function entrer(depuis) {
+        try { sessionStorage.setItem('espace_intro', '1'); } catch (e) { /* sans stockage */ }
         const chargement = charger().catch(e => e);
         jouerIntro(depuis, () => { window.scrollTo(0, 0); montrer('vEspace'); }, async () => {
             const r = await chargement;
@@ -656,8 +657,12 @@
         if (lien) { await ouvrirLien(decodeURIComponent(lien[1])); return; }
         try {
             await charger();
-            montrer('vEspace');
-            remplirJauge();
+            // déjà connecté : la cinématique se joue aussi à l'ouverture du portail
+            // (une fois par onglet, comme dans l'atelier)
+            let dejaVue = false;
+            try { dejaVue = !!sessionStorage.getItem('espace_intro'); sessionStorage.setItem('espace_intro', '1'); } catch (e) { /* sans stockage */ }
+            if (dejaVue) { montrer('vEspace'); remplirJauge(); return; }
+            jouerIntro($('#vAttente .logo-somepre'), () => { window.scrollTo(0, 0); montrer('vEspace'); }, () => remplirJauge());
         } catch (e) {
             versConnexion(e.status === 401 ? '' : message(e));
         }
