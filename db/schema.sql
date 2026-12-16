@@ -271,3 +271,7 @@ ALTER TABLE affaires ADD CONSTRAINT affaires_livraison_demande_etat_check
 ALTER TABLE notifications DROP CONSTRAINT IF EXISTS notifications_type_check;
 ALTER TABLE notifications ADD CONSTRAINT notifications_type_check
     CHECK (type IN ('commentaire', 'livraison', 'devis'));
+
+-- Début de l'historique de l'espace client (archives, report des dépassements
+-- de forfait d'un mois sur le suivant). NULL = le mois en cours.
+ALTER TABLE clients ADD COLUMN IF NOT EXISTS historique_debut DATE;

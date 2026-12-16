@@ -30,20 +30,18 @@ async function debutDuMois() {
     return rows[0].d;
 }
 
-// Affaires terminées ce mois-ci par client, avec leur montant HT.
-// Date de fin : celle enregistrée au passage en « terminée » ; pour les
-// affaires terminées avant cette version, la date de la dernière saisie.
-// recul = 0 pour le mois en cours, 1 pour le mois précédent…
-async function termineesDuMois(clientIds, calculerSynthese, recul = 0) {
+// Affaires terminées des clients donnés depuis une date (heure de Paris), avec
+// leur montant HT. Date de fin : celle enregistrée au passage en « terminée » ;
+// pour les affaires terminées avant cette version, la date de la dernière saisie.
+async function termineesDepuis(clientIds, calculerSynthese, depuis) {
     const { rows } = await db.query(
         `SELECT a.id, to_char(fin AT TIME ZONE '${FUSEAU}', 'YYYY-MM-DD') AS fin
          FROM (SELECT a.id, a.client_id,
                       COALESCE(a.terminee_le, (SELECT max(e.date) FROM entries e WHERE e.affaire_id = a.id)) AS fin
                FROM affaires a
-               WHERE a.client_id = ANY($1) AND a.statut IN ('terminee', 'archivee')) a,
-              LATERAL (SELECT date_trunc('month', now() AT TIME ZONE '${FUSEAU}') - make_interval(months => $2) AS d) m
-         WHERE (fin AT TIME ZONE '${FUSEAU}') >= m.d AND (fin AT TIME ZONE '${FUSEAU}') < m.d + interval '1 month'`,
-        [clientIds, recul]);
+               WHERE a.client_id = ANY($1) AND a.statut IN ('terminee', 'archivee')) a
+         WHERE (fin AT TIME ZONE '${FUSEAU}')::date >= $2::date`,
+        [clientIds, depuis]);
     if (!rows.length) return [];
     const ids = rows.map(r => r.id);
     const [affaires, devis, entries, postes, achats] = await Promise.all([
@@ -71,35 +69,57 @@ async function termineesDuMois(clientIds, calculerSynthese, recul = 0) {
 }
 const somme = liste => arrondi(liste.reduce((t, a) => t + a.montant, 0));
 
-// Mois demandé ('AAAA-MM', dans l'année en cours, jusqu'au mois en cours) :
-// le recul en mois depuis le mois en cours ; 0 si absent ou hors de l'année.
-async function reculDuMois(mois) {
-    const { rows: [m] } = await db.query(
-        `SELECT extract(year FROM now() AT TIME ZONE '${FUSEAU}')::int AS a, extract(month FROM now() AT TIME ZONE '${FUSEAU}')::int AS m`);
-    const r = /^(\d{4})-(\d{2})$/.exec(String(mois || ''));
-    if (!r || +r[1] !== m.a) return { recul: 0, moisCourant: m.m };
-    const recul = m.m - (+r[2]);
-    return { recul: recul >= 0 && recul < m.m ? recul : 0, moisCourant: m.m };
+// La situation d'un client mois par mois, depuis le début de son historique
+// (réglé par Somépré ; à défaut le mois en cours) : chaque mois cumule les
+// affaires terminées et le dépassement reporté du mois précédent.
+const MAX_MOIS = 60;
+async function situationClient(clientId, calculerSynthese) {
+    const { rows: [c] } = await db.query(
+        `SELECT name, forfait_mensuel, historique_debut,
+                to_char(now() AT TIME ZONE '${FUSEAU}', 'YYYY-MM-DD') AS aujourdhui
+         FROM clients WHERE id = $1`, [clientId]);
+    if (!c) return null;
+    const forfait = c.forfait_mensuel > 0 ? arrondi(c.forfait_mensuel) : null;
+    const courant = c.aujourdhui.slice(0, 7);
+    let debut = c.historique_debut && c.historique_debut <= c.aujourdhui ? c.historique_debut : courant + '-01';
+    // au plus 5 ans d'historique
+    const [ac, mc] = courant.split('-').map(Number);
+    const limite = new Date(Date.UTC(ac, mc - 1 - (MAX_MOIS - 1), 1)).toISOString().slice(0, 10);
+    if (debut < limite) debut = limite;
+    const terminees = await termineesDepuis([clientId], calculerSynthese, debut);
+    const mois = [];
+    let report = 0;
+    let [a, m] = debut.slice(0, 7).split('-').map(Number);
+    for (;;) {
+        const cle = a + '-' + String(m).padStart(2, '0');
+        const liste = terminees.filter(t => t.fin.slice(0, 7) === cle);
+        const total = somme(liste);
+        const cumul = arrondi(report + total);
+        const depasse = forfait ? arrondi(Math.max(0, cumul - forfait)) : 0;
+        mois.push({ mois: cle + '-01', report: report, total: total, cumul: cumul, depasse: depasse, terminees: liste });
+        report = depasse;
+        if (cle === courant) break;
+        m++;
+        if (m > 12) { m = 1; a++; }
+    }
+    return { nom: c.name, forfait: forfait, historiqueDebut: debut, mois: mois };
 }
+
 
 async function donneesEspace(session, { calculerSynthese, montantsClient }, moisDemande) {
     const ids = [session.client_id];
-    const { recul, moisCourant } = await reculDuMois(moisDemande);
-    // les mois de l'année en cours, de janvier au mois en cours (total des terminées)
-    const parMois = await Promise.all(Array.from({ length: moisCourant }, (_, r) => termineesDuMois(ids, calculerSynthese, r)));
-    const terminees = parMois[recul];
-    const [{ rows: [client] }, enCours, { rows: [debut] }] = await Promise.all([
-        db.query('SELECT name, forfait_mensuel FROM clients WHERE id = $1', ids),
-        db.query(
-            `SELECT a.id, a.name, a.description, a.statut, a.date_livraison, a.livraison_par_client,
-                    a.livraison_demandee, a.livraison_demande_etat,
-                    a.date_debut, a.prix_vente_manuel, dv.token, dv.delai, dv.reponse_action,
-                    to_char(dv.updated_at AT TIME ZONE '${FUSEAU}', 'YYYY-MM-DD') AS devis_le
-             FROM affaires a LEFT JOIN devis dv ON dv.affaire_id = a.id
-             WHERE a.client_id = $1 AND a.statut IN ('en_cours', 'envoye')
-             ORDER BY a.statut = 'envoye', a.date_livraison NULLS LAST, a.id`, ids),
-        db.query(`SELECT to_char(date_trunc('month', now() AT TIME ZONE '${FUSEAU}') - make_interval(months => $1), 'YYYY-MM-DD') AS d`, [recul])
-    ]);
+    const sit = await situationClient(session.client_id, calculerSynthese);
+    const courant = sit.mois[sit.mois.length - 1];
+    // le mois affiché : le mois en cours, ou un mois des archives
+    const choisi = sit.mois.find(x => x.mois.slice(0, 7) === String(moisDemande || '')) || courant;
+    const enCours = await db.query(
+        `SELECT a.id, a.name, a.description, a.statut, a.date_livraison, a.livraison_par_client,
+                a.livraison_demandee, a.livraison_demande_etat,
+                a.date_debut, a.prix_vente_manuel, dv.token, dv.delai, dv.reponse_action,
+                to_char(dv.updated_at AT TIME ZONE '${FUSEAU}', 'YYYY-MM-DD') AS devis_le
+         FROM affaires a LEFT JOIN devis dv ON dv.affaire_id = a.id
+         WHERE a.client_id = $1 AND a.statut IN ('en_cours', 'envoye')
+         ORDER BY a.statut = 'envoye', a.date_livraison NULLS LAST, a.id`, ids);
     const commentaires = enCours.rows.length ? await repo.listCommentaires(
         'WHERE affaire_id = ANY($1)', [enCours.rows.map(a => a.id)]) : [];
     // montant du devis à valider (le prix fixé à la main a le dessus, comme sur la page devis)
@@ -110,14 +130,21 @@ async function donneesEspace(session, { calculerSynthese, montantsClient }, mois
         const d = devis.find(x => x.affaireId === a.id);
         return d ? arrondi(montantsClient(d).totalHT) : null;
     };
+    const versClient = t => ({ id: t.id, ref: t.ref, description: t.description, fin: t.fin,
+        montant: t.montant, mainOeuvre: t.mainOeuvre, achats: t.achats });
     return {
-        client: { nom: client ? client.name : '' },
+        client: { nom: sit.nom },
         moi: { nom: session.nom, email: session.email },
-        mois: debut.d,
-        // l'année en cours : un total par mois, pour revoir les mois précédents
-        annee: parMois.map((l, r) => ({ recul: r, total: somme(l) })).reverse(),
-        forfait: client && client.forfait_mensuel > 0 ? { montant: arrondi(client.forfait_mensuel) } : null,
-        encours: somme(terminees),
+        mois: choisi.mois,
+        courant: choisi === courant,
+        forfait: sit.forfait ? { montant: sit.forfait } : null,
+        // jauge du mois : dépassement reporté du mois précédent + terminées du mois
+        report: choisi.report,
+        encours: choisi.cumul,
+        depasse: choisi.depasse,
+        // les mois passés depuis le début de l'historique (le plus récent d'abord)
+        archives: sit.mois.slice(0, -1).reverse().map(x => ({ mois: x.mois, report: x.report, total: x.total,
+            cumul: x.cumul, depasse: x.depasse, nb: x.terminees.length })),
         // en cours : jamais de prix
         enCours: enCours.rows.map(a => {
             const messages = commentaires.filter(c => c.affaireId === a.id);
@@ -138,8 +165,7 @@ async function donneesEspace(session, { calculerSynthese, montantsClient }, mois
                 nonLus: messages.filter(c => c.deSomepre && !c.luClient).length
             };
         }),
-        terminees: terminees.map(a => ({ id: a.id, ref: a.ref, description: a.description, fin: a.fin,
-            montant: a.montant, mainOeuvre: a.mainOeuvre, achats: a.achats }))
+        terminees: choisi.terminees.map(versClient)
     };
 }
 
@@ -327,17 +353,20 @@ module.exports = function brancherEspace(app, { route, montantsClient, calculerS
     app.get('/api/acces-clients', exigerAdmin, route('Erreur de lecture', async (req, res) => {
         const acces = await listeAcces();
         const ids = Array.from(new Set(acces.map(a => a.clientId)));
-        const [terminees, { rows: clients }, debut] = await Promise.all([
-            ids.length ? termineesDuMois(ids, calculerSynthese) : [],
-            db.query('SELECT id, forfait_mensuel, forfait_modifie_le, forfait_modifie_par FROM clients WHERE id = ANY($1)', [ids]),
+        const [situations, { rows: clients }, debut] = await Promise.all([
+            Promise.all(ids.map(id => situationClient(id, calculerSynthese))),
+            db.query('SELECT id, forfait_mensuel, forfait_modifie_le, forfait_modifie_par, historique_debut FROM clients WHERE id = ANY($1)', [ids]),
             debutDuMois()
         ]);
         const forfaits = {};
         clients.forEach(c => {
+            const sit = situations[ids.indexOf(c.id)], cour = sit.mois[sit.mois.length - 1];
             forfaits[c.id] = {
                 montant: c.forfait_mensuel > 0 ? arrondi(c.forfait_mensuel) : null,
                 modifieLe: c.forfait_modifie_le, modifiePar: c.forfait_modifie_par || '',
-                encours: somme(terminees.filter(a => a.clientId === c.id))
+                // le mois en cours : dépassement reporté + terminées du mois
+                encours: cour.cumul, report: cour.report,
+                historiqueDebut: c.historique_debut || null
             };
         });
         res.json({ acces, forfaits, mois: debut });
@@ -392,6 +421,15 @@ module.exports = function brancherEspace(app, { route, montantsClient, calculerS
 
     app.delete('/api/acces-clients/:id', exigerAdmin, route('Erreur de suppression', async (req, res) => {
         await db.query('DELETE FROM acces_clients WHERE id = $1', [req.params.id]);
+        res.json({ success: true });
+    }));
+
+    // Début de l'historique d'un client (archives et reports de son espace) ; vide = le mois en cours
+    app.put('/api/clients/:id/historique', exigerAdmin, route('Erreur de mise à jour', async (req, res) => {
+        const date = req.body.date ? String(req.body.date) : null;
+        if (date !== null && !dateIso(date)) return res.status(400).json({ error: 'Date invalide' });
+        const { rowCount } = await db.query('UPDATE clients SET historique_debut = $2 WHERE id = $1', [req.params.id, date]);
+        if (!rowCount) return res.status(404).json({ error: 'Client non trouvé' });
         res.json({ success: true });
     }));
 

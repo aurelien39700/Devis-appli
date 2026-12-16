@@ -3347,7 +3347,8 @@
         const p = encours / f.montant;
         return '<div class="gx-fj' + (p > 1 ? ' depasse' : p >= 0.9 ? ' haut' : '') + '">'
             + '<div class="gx-fj-barre"><i style="width:' + Math.min(100, p * 100).toFixed(1) + '%"></i></div>'
-            + '<span><b>' + eurRond(encours) + '</b> sur ' + eurRond(f.montant) + ' en ' + moisAcces() + ' · ' + Math.round(p * 100) + ' %</span></div>';
+            + '<span><b>' + eurRond(encours) + '</b> sur ' + eurRond(f.montant) + ' en ' + moisAcces() + ' · ' + Math.round(p * 100) + ' %'
+            + (f.report > 0 ? ' · dont ' + eurRond(f.report) + ' reportés' : '') + '</span></div>';
     }
     function lienPour(lien, nom) {
         const url = adresseEspace() + '#lien=' + lien.jeton;
@@ -3394,7 +3395,10 @@
             + '<div class="gx-acces-nom"><b class="gx-cnom">' + esc(liste[0].clientNom) + '</b>'
             + '<span class="gx-forfait">Forfait <b>' + (f && f.montant ? eurRond(f.montant) + ' HT / mois' : 'aucun') + '</b>'
             + '<button type="button" class="gx-lien-bouton" data-forfait="' + attr(clientId) + '">Modifier</button></span>'
-            + (trace ? '<small' + (parClient ? ' class="client"' : '') + '>' + esc(trace) + '</small>' : '') + '</div>'
+            + (trace ? '<small' + (parClient ? ' class="client"' : '') + '>' + esc(trace) + '</small>' : '')
+            + '<label class="gx-histo">Historique depuis le <input type="date" data-historique="' + attr(clientId) + '" value="'
+            + attr(f && f.historiqueDebut ? String(f.historiqueDebut).slice(0, 10) : '') + '" max="' + versIso(aujourdhui()) + '"></label>'
+            + '</div>'
             + jaugeForfait(f) + '</div>'
             + '<form class="gx-forfait-form" data-forfait-form="' + attr(clientId) + '" hidden>'
             + '<label for="forfait_' + attr(clientId) + '">Forfait mensuel HT</label>'
@@ -3534,6 +3538,14 @@
             } catch (err) { toast(err.message, true); }
         }));
 
+        // début de l'historique du client (archives et reports de son espace)
+        $$('#gestionContenu [data-historique]').forEach(inp => inp.addEventListener('change', async () => {
+            try {
+                await api('/clients/' + inp.dataset.historique + '/historique', 'PUT', { date: inp.value || null });
+                await recharger();
+                toast(inp.value ? 'Historique depuis le ' + dateCourte(inp.value) + '/' + inp.value.slice(0, 4) : 'Historique : le mois en cours seulement');
+            } catch (err) { toast(err.message, true); }
+        }));
         $$('#gestionContenu [data-forfait]').forEach(b => b.addEventListener('click', () => {
             const f = $('#gestionContenu [data-forfait-form="' + b.dataset.forfait + '"]');
             f.hidden = false;

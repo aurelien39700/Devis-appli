@@ -142,6 +142,27 @@ a.pill{border-color:currentColor;}
 .barre{position:relative;display:flex;gap:3px;height:26px;border-radius:13px;background:#D3DAE2;box-shadow:inset 0 0 0 1px #AEB8C3;overflow:hidden;}
 .barre i{display:block;height:100%;width:0;flex:none;transition:width .9s cubic-bezier(.2,.8,.2,1);}
 .barre i.on{box-shadow:inset 0 0 0 3px #10161C, inset 0 0 0 5px #fff;}
+/* report du dépassement du mois précédent : segment hachuré orange */
+.barre i.report{background:repeating-linear-gradient(135deg,#B86A00 0 6px,#E8A23A 6px 12px);}
+.jh-bouton{margin-left:auto;}
+.jh-pied{display:flex;flex-wrap:wrap;gap:6px 18px;font-size:13.5px;font-weight:600;}
+.jh-report{display:inline-flex;align-items:center;gap:7px;color:#8A5200;}
+.jh-report i{width:14px;height:14px;border-radius:3px;background:repeating-linear-gradient(135deg,#B86A00 0 3px,#E8A23A 3px 6px);}
+.jh-dep{color:var(--stop);}
+/* archives : un mois par ligne */
+.archives{padding:18px 22px 22px;display:grid;gap:12px;}
+.ar-h{display:flex;align-items:center;justify-content:space-between;gap:10px;}
+.ar-h h2{font-size:22px;}
+.ar-liste{list-style:none;margin:0;padding:0;display:grid;gap:8px;}
+.ar-mois{width:100%;text-align:left;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 14px;align-items:center;padding:12px 14px;border:1px solid var(--line-soft);border-radius:10px;background:var(--paper);}
+.ar-mois:hover{border-color:var(--arc);}
+.ar-nom{font-family:var(--f-display);font-weight:700;font-size:16px;text-transform:capitalize;}
+.ar-val{font-family:var(--f-data);font-weight:600;font-size:14px;white-space:nowrap;}
+.ar-det{grid-row:2;font-size:13px;color:var(--ink-dim);}
+.ar-barre{grid-row:2;align-self:center;width:120px;height:8px;border-radius:4px;background:#D3DAE2;overflow:hidden;}
+.ar-barre i{display:block;height:100%;background:var(--arc);}
+.ar-mois.dep .ar-barre i{background:var(--stop);}
+.ar-mois.dep .ar-val{color:var(--stop);}
 /* les mois de l'année en cours */
 .mois-annee{display:flex;gap:6px;overflow-x:auto;padding-bottom:2px;}
 .m-chip{flex:1 0 64px;display:grid;grid-template-rows:auto 34px auto;gap:4px;justify-items:center;padding:8px 6px;border:1px solid var(--line-soft);border-radius:10px;background:var(--paper);font-size:12px;color:var(--ink-mid);}
@@ -466,6 +487,6 @@ html.intro-active,html.intro-active body{overflow:hidden;}
   <button type="button" class="intro-passer">Passer</button>
 </div>
 
-<script src="espace.js?v=20261216-2"></script>
+<script src="espace.js?v=20261216-3"></script>
 </body>
 </html>
