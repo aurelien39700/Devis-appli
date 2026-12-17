@@ -76,8 +76,6 @@
        mois de l'année en cours. Les échanges avec Somépré vont dans les deux sens. */
     let choisie = null;     // 'v:id', 'a:id' ou 't:id'
     let detail = false;     // au téléphone : la fiche remplace la liste
-    let moisChoisi = null;  // 'AAAA-MM' (null = le mois en cours)
-    let vueArchives = false; // la liste des mois passés
     const aujourdhuiIso = () => {
         const d = new Date();
         return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
@@ -111,48 +109,25 @@
             + '</button>';
     }
 
-    // La jauge du mois affiché : le dépassement reporté du mois précédent
-    // (segment hachuré), puis un segment par affaire terminée du mois.
+    // La jauge du mois en cours : un segment par affaire terminée du mois.
     function jaugeHaut(d) {
         const f = d.forfait;
         const mois = nomMois(d.mois, { month: 'long', year: 'numeric' });
-        const moisPrec = new Date(versDate(d.mois).getFullYear(), versDate(d.mois).getMonth() - 1, 1).toLocaleDateString('fr-FR', { month: 'long' });
-        const tete = '<div class="jh-l"><span class="jh-mois">' + (d.courant ? 'Forfait ' : 'Archives · ') + mois + '</span>'
+        const tete = '<div class="jh-l"><span class="jh-mois">' + 'Forfait ' + mois + '</span>'
             + '<span class="jh-val"><b>' + eur(d.encours) + '</b>' + (f ? '<span> / ' + eur(f.montant) + ' HT</span>' : '<span> HT</span>') + '</span>'
-            + (d.courant
-                ? (d.archives.length ? '<button type="button" class="btn btn-sm jh-bouton" data-archives>Archives</button>' : '')
-                : '<button type="button" class="btn btn-sm jh-bouton" data-mois-courant>‹ Mois en cours</button>') + '</div>';
+            + '</div>';
         let barre = '';
         if (f) {
             const echelle = Math.max(f.montant, d.encours);   // en dépassement, la limite du forfait reste marquée
-            const report = d.report > 0 ? '<i class="report" style="--w:' + (d.report / echelle * 100).toFixed(2) + '%" title="Report de '
-                + moisPrec + ' · ' + eur(d.report) + '"></i>' : '';
             const segments = d.terminees.map((x, i) => '<i class="' + (cle('t', x) === choisie ? 'on' : '') + '" style="--w:'
                 + (x.montant / echelle * 100).toFixed(2) + '%;background:' + teinte(i) + '" title="' + esc(x.ref) + ' · ' + eur(x.montant) + '"></i>').join('');
             const limite = d.encours > f.montant ? '<span class="limite" style="left:' + (f.montant / echelle * 100).toFixed(2) + '%"></span>' : '';
             barre = '<div class="barre" role="meter" aria-label="Forfait utilisé" aria-valuemin="0" aria-valuemax="' + f.montant
-                + '" aria-valuenow="' + d.encours + '">' + report + segments + limite + '</div>';
+                + '" aria-valuenow="' + d.encours + '">' + segments + limite + '</div>';
         }
-        const pied = (d.report > 0 ? '<span class="jh-report"><i></i>Report de ' + moisPrec + ' : ' + eur(d.report) + '</span>' : '')
-            + (d.depasse > 0 ? '<span class="jh-dep">Dépassement ' + eur(d.depasse) + (d.courant ? ', reporté sur le mois suivant' : ', reporté') + '</span>' : '');
+        const pied = d.depasse > 0 ? '<span class="jh-dep">Dépassement ' + eur(d.depasse) + '</span>' : '';
         return '<section class="bloc jauge-haut' + (f && d.encours > f.montant ? ' depasse' : '') + '">' + tete + barre
             + (pied ? '<div class="jh-pied">' + pied + '</div>' : '') + '</section>';
-    }
-
-    // Les archives : un mois par ligne, depuis le début de l'historique
-    function archivesHTML(d) {
-        const f = d.forfait;
-        return '<section class="bloc archives"><div class="ar-h"><h2>Archives</h2>'
-            + '<button type="button" class="btn btn-sm" data-mois-courant>‹ Mois en cours</button></div>'
-            + '<ul class="ar-liste">' + d.archives.map(m => {
-                const p = f ? Math.min(100, m.cumul / f.montant * 100) : 0;
-                return '<li><button type="button" class="ar-mois' + (m.depasse > 0 ? ' dep' : '') + '" data-mois="' + m.mois.slice(0, 7) + '">'
-                    + '<span class="ar-nom">' + nomMois(m.mois, { month: 'long', year: 'numeric' }) + '</span>'
-                    + '<span class="ar-det">' + m.nb + (m.nb > 1 ? ' affaires terminées' : ' affaire terminée')
-                    + (m.report > 0 ? ' · report ' + eur(m.report) : '') + (m.depasse > 0 ? ' · dépassement ' + eur(m.depasse) : '') + '</span>'
-                    + '<span class="ar-val">' + eur(m.cumul) + (f ? ' / ' + eur(f.montant) : '') + '</span>'
-                    + (f ? '<span class="ar-barre"><i style="width:' + p.toFixed(1) + '%"></i></span>' : '') + '</button></li>';
-            }).join('') + '</ul></section>';
     }
 
     function listeHTML(d) {
@@ -161,7 +136,7 @@
             ['v', 'À valider', 'votre décision', 'Aucun devis en attente'],
             ['a', 'À l’atelier', 'sans prix', 'Rien à l’atelier pour le moment'],
             ['t', 'Terminées en ' + nomMois(d.mois), 'dans le forfait', 'Aucune affaire terminée ce mois-là']
-        ].filter(([g]) => d.courant || g === 't').map(([g, titre, sous, vide]) => {
+        ].map(([g, titre, sous, vide]) => {
             const l = G[g];
             const tete = '<div class="g-h"><b>' + titre + '</b><span class="g-n">' + l.length + '</span><small>' + sous + '</small></div>';
             return '<section class="groupe g-' + g + '">' + tete
@@ -245,9 +220,8 @@
         $('#ecAv').textContent = initiales(d.moi.nom || d.moi.email);
         $('#ecNom').textContent = d.moi.nom || d.moi.email;
         $('#ecClient').textContent = d.client.nom;
-        if (vueArchives && d.courant) { $('#ecContenu').innerHTML = archivesHTML(d); return; }
         const G = groupes(d);
-        const toutes = (d.courant ? ['v', 'a', 't'] : ['t']).flatMap(g => G[g].map(x => cle(g, x)));
+        const toutes = ['v', 'a', 't'].flatMap(g => G[g].map(x => cle(g, x)));
         if (!toutes.includes(choisie)) choisie = toutes[0] || null;
         $('#ecContenu').innerHTML = jaugeHaut(d) + '<div class="c-grille' + (detail ? ' detail' : '') + '">'
             + '<nav class="liste" aria-label="Vos affaires">' + listeHTML(d) + '</nav>'
@@ -275,17 +249,6 @@
 
     // un seul jeu d'écouteurs pour tout le contenu de l'espace
     $('#ecContenu').addEventListener('click', ev => {
-        // archives : la liste des mois, un mois, retour au mois en cours
-        if (ev.target.closest('[data-archives]')) { vueArchives = true; detail = false; rerendre(); window.scrollTo(0, 0); return; }
-        const mois = ev.target.closest('[data-mois]');
-        if (mois || ev.target.closest('[data-mois-courant]')) {
-            moisChoisi = mois ? mois.dataset.mois : null;
-            vueArchives = false;
-            detail = false;
-            choisie = null;
-            charger().then(() => { remplirJauge(); window.scrollTo(0, 0); }, erreurChargement);
-            return;
-        }
         const item = ev.target.closest('[data-choix]');
         if (item) {
             choisie = item.dataset.choix;
@@ -339,7 +302,7 @@
     });
 
     async function charger() {
-        const d = await api('/moi' + (moisChoisi ? '?mois=' + encodeURIComponent(moisChoisi) : ''));
+        const d = await api('/moi');
         donnees = d;
         rendreEspace(d);
         return d;
@@ -359,7 +322,7 @@
         if ($$('#ecContenu textarea, #ecContenu input').some(c => c.value)) return;
         if ($$('[data-autre-form]').some(z => !z.hidden)) return;
         try {
-            const d = await api('/moi' + (moisChoisi ? '?mois=' + encodeURIComponent(moisChoisi) : ''));
+            const d = await api('/moi');
             if (JSON.stringify(d) === JSON.stringify(donnees)) return;
             const scroll = window.scrollY;
             donnees = d;
